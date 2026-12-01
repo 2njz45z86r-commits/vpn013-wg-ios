@@ -115,13 +115,14 @@ func (p *vlessPage) pollAuto(w *ManageTunnelsWindow) {
 	}
 	p.nextProbe = time.Now().Add(20 * time.Second)
 	session, id := p.session, p.active
+	backup, backupGeneration := p.autoNative, p.autoNativeGeneration
 	p.probing = true
 	go func() {
 		current := panelRoute{id, false}
 		wg, native, ok := nativeRoutes()
 		if wg != "" {
 			current = panelRoute{wg, true}
-			if session != nil {
+			if session != nil || !manualVPNChange.ownsNative(gen, wg, backup, backupGeneration) {
 				ok = false
 			}
 		}
@@ -264,6 +265,7 @@ func (p *vlessPage) changeRoute(w *ManageTunnelsWindow, gen uint64, current, nex
 						return
 					}
 					p.autoNative = t.Name
+					p.autoNativeGeneration = gen
 					p.autoNativeScope = scope
 					p.toggle.SetText("Отключить")
 					p.state.SetText("Авто · проверяю трафик через " + t.Name)

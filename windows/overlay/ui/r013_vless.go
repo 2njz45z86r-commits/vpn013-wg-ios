@@ -24,6 +24,7 @@ type vlessPage struct {
 	auto                                               *walk.CheckBox
 	runtimeScope                                       *r013routing.PanelScope
 	autoNativeScope                                    *r013routing.PanelScope
+	autoNativeGeneration                               uint64
 	autoNative                                         string
 	observe                                            string
 	failures                                           int
@@ -246,6 +247,7 @@ func addVlessPage(w *ManageTunnelsWindow) (*vlessPage, error) {
 		} else if name, _, ok := nativeRoutes(); ok && name != "" {
 			if name == p.autoNative && p.autoNativeScope != nil {
 				p.generation = newIntent(true, p.autoNativeScope).generation
+				p.autoNativeGeneration = p.generation
 			} else {
 				p.generation = setNativeIntent(name, true)
 			}

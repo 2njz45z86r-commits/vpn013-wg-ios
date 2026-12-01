@@ -201,7 +201,7 @@ jobs:
           $native=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'hourly-product-report/verification.json') -Raw | ConvertFrom-Json
           if ($native.top_level -ne 142 -or $native.fail -ne 0 -or $native.skip -ne 0) {throw 'Incomplete native service-routing inventory'}
           $auto=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'r013-panel-auto.json') -Raw | ConvertFrom-Json
-          foreach ($check in @('vlessTCPNonce','stillUpAfterPeerFailure','productionGUIAutoSwitched','obfuscatedAWGHandshake','awgUDPNonce','manualStop','noRestartAfter26s','encryptedProfilePreserved')) {
+          foreach ($check in @('vlessTCPNonce','verifiedTLSProbeBeforeFailure','stillUpAfterPeerFailure','productionGUIAutoSwitched','obfuscatedAWGHandshake','awgUDPNonce','manualStop','noRestartAfter26s','encryptedProfilePreserved')) {
             if ($auto.$check -ne $true) {throw "Automatic handoff evidence incomplete: $check"}
           }
           $upgrade=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'r013-in-place-upgrade.json') -Raw | ConvertFrom-Json

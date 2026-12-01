@@ -3,6 +3,7 @@ package r013vless
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -117,6 +118,33 @@ func checkWindowsTunnel(t *testing.T, kind string) {
 		}
 	})
 	peer := map[string]any{"log": map[string]string{"loglevel": "debug", "error": peerLog}, "inbounds": []any{map[string]any{"listen": ip.String(), "port": peerPort, "protocol": "vless", "settings": map[string]any{"decryption": "none", "clients": []any{map[string]string{"id": id}}}, "streamSettings": map[string]any{"network": "tcp", "security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": crt, "keyFile": kp}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"redirect": echo.Addr().String(), "finalRules": allowed}}}}
+	if dir := os.Getenv("VPN013_AUTO_FIXTURE_DIR"); dir != "" {
+		if kind != "vless" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("GITHUB_REPOSITORY") != "2njz45z86r-commits/vpn013-wg-ios" {
+			t.Fatal("unexpected fixture scope")
+		}
+		interfaces, err := net.Interfaces()
+		if err != nil {
+			t.Fatal(err)
+		}
+		physical := ""
+		for _, iface := range interfaces {
+			addrs, _ := iface.Addrs()
+			for _, addr := range addrs {
+				found, _, _ := net.ParseCIDR(addr.String())
+				if found != nil && found.Equal(ip) {
+					physical = iface.Name
+				}
+			}
+		}
+		if physical == "" {
+			t.Fatal("physical fixture interface missing")
+		}
+		local := peer["outbounds"].([]any)[0].(map[string]any)
+		local["tag"] = "echo"
+		approved := []string{"1.1.1.1/32", "8.8.8.8/32", "2606:4700:4700::1111/128", "2001:4860:4860::8888/128"}
+		peer["outbounds"] = []object{local, {"tag": "verified-health", "protocol": "freedom", "settings": object{"finalRules": []object{{"action": "allow", "network": "tcp", "ip": approved, "port": "443"}, {"action": "block"}}}, "streamSettings": object{"sockopt": object{"interface": physical}}}}
+		peer["routing"] = object{"rules": []object{{"type": "field", "network": "tcp", "ip": approved, "port": "443", "outboundTag": "verified-health"}}}
+	}
 	if kind == "hysteria" {
 		i := peer["inbounds"].([]any)[0].(map[string]any)
 		i["protocol"] = "hysteria"
@@ -167,7 +195,20 @@ func checkWindowsTunnel(t *testing.T, kind string) {
 			t.Fatal(err)
 		}
 		deadline := time.Now().Add(4 * time.Minute)
+		healthReady := false
 		for time.Now().Before(deadline) {
+			if !healthReady {
+				if _, err := os.Stat(filepath.Join(dir, "check-vless-health")); err == nil {
+					ctx, cancel := context.WithTimeout(context.Background(), 11*time.Second)
+					healthReady = TrafficHealthy(ctx, Adapter)
+					cancel()
+					if healthReady {
+						if err = os.WriteFile(filepath.Join(dir, "vless-health-ok"), nil, 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}
 			if _, e := os.Stat(filepath.Join(dir, "drop-vless")); e == nil {
 				return
 			}

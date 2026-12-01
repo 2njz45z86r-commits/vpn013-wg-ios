@@ -80,6 +80,8 @@ try {
     try {
         Wait-For {try {$http.GetStringAsync("http://$($challenge.destination)/nonce").GetAwaiter().GetResult() -ceq $challenge.nonce} catch {$false}} 28 'Working VLESS traffic not observed' | Out-Null
     } finally {$http.Dispose()}
+    [IO.File]::WriteAllText("$fixture/check-vless-health",'')
+    Wait-For {Test-Path -LiteralPath "$fixture/vless-health-ok"} 25 'Production TLS probe did not pass through the working VLESS adapter' | Out-Null
     [IO.File]::WriteAllText("$fixture/drop-vless",'')
     Wait-For {$proxy.HasExited} 5 'Failed to stop VLESS peer' | Out-Null
     if ($proxy.ExitCode -ne 0) {throw 'Fixture stopped unexpectedly'}
@@ -109,7 +111,7 @@ try {
     Start-Sleep -Seconds 26
     if ((Get-NetAdapter -Name 'VPN013-VLESS' -ErrorAction SilentlyContinue).Status -eq 'Up' -or (Get-Service -Name 'VPN013WGTunnel$R013CISmoke' -ErrorAction SilentlyContinue)) {throw 'VPN restarted after manual Stop'}
     if ((Get-FileHash -LiteralPath $encrypted).Hash -ne $digestBefore) {throw 'Automatic fallback changed saved native profile'}
-    [ordered]@{vlessTCPNonce=$true;stillUpAfterPeerFailure=$true;productionGUIAutoSwitched=$true;obfuscatedAWGHandshake=$true;awgUDPNonce=$true;manualStop=$true;noRestartAfter26s=$true;encryptedProfilePreserved=$true;customerDataUsed=$false} | ConvertTo-Json | Set-Content -LiteralPath "$env:RUNNER_TEMP/r013-panel-auto.json"
+    [ordered]@{vlessTCPNonce=$true;verifiedTLSProbeBeforeFailure=$true;stillUpAfterPeerFailure=$true;productionGUIAutoSwitched=$true;obfuscatedAWGHandshake=$true;awgUDPNonce=$true;manualStop=$true;noRestartAfter26s=$true;encryptedProfilePreserved=$true;customerDataUsed=$false} | ConvertTo-Json | Set-Content -LiteralPath "$env:RUNNER_TEMP/r013-panel-auto.json"
     Write-Output 'PASS: installed Windows UI switched a broken VLESS tunnel to AmneziaWG, passed data, honored manual Stop and preserved the profile'
 } finally {
     [IO.File]::WriteAllText("$fixture/drop-vless",'')

@@ -18,6 +18,7 @@ import (
 type panelIntent struct {
 	generation uint64
 	scope      *r013routing.PanelScope
+	nativeName string
 }
 type panelIntents struct{ current atomic.Pointer[panelIntent] }
 
@@ -36,6 +37,15 @@ func (i *panelIntents) scope(gen uint64) *r013routing.PanelScope {
 	}
 	return a.scope
 }
+
+// An unrelated native tunnel started by another window or process belongs to
+// its caller. The watchdog may change only the manually selected native route
+// or a fallback it successfully started during this connection generation.
+func (i *panelIntents) ownsNative(gen uint64, active, backup string, backupGeneration uint64) bool {
+	a := i.current.Load()
+	return active != "" && a != nil && a.generation == gen && (active == a.nativeName || backupGeneration == gen && active == backup)
+}
+
 func newIntent(start bool, scope *r013routing.PanelScope) *panelIntent {
 	for {
 		old := manualVPNChange.current.Load()
@@ -47,7 +57,7 @@ func newIntent(start bool, scope *r013routing.PanelScope) *panelIntent {
 		if start {
 			gen++
 		}
-		next := &panelIntent{gen, scope}
+		next := &panelIntent{generation: gen, scope: scope}
 		if manualVPNChange.current.CompareAndSwap(old, next) {
 			return next
 		}
@@ -70,7 +80,7 @@ func setNativeIntent(name string, start bool) uint64 {
 			return action.generation
 		}
 		if scope, ok := r013routing.NativePanelScope(&cfg, policies); ok {
-			manualVPNChange.current.CompareAndSwap(action, &panelIntent{action.generation, &scope})
+			manualVPNChange.current.CompareAndSwap(action, &panelIntent{generation: action.generation, scope: &scope, nativeName: name})
 		}
 	}
 	return action.generation

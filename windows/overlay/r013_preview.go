@@ -7,6 +7,7 @@ import (
 	"encoding/gob"
 	"github.com/amnezia-vpn/amneziawg-windows-client/manager"
 	"github.com/amnezia-vpn/amneziawg-windows-client/r013"
+	"github.com/amnezia-vpn/amneziawg-windows-client/r013routing"
 	"github.com/amnezia-vpn/amneziawg-windows-client/ringlogger"
 	"github.com/amnezia-vpn/amneziawg-windows-client/ui"
 	"github.com/amnezia-vpn/amneziawg-windows/v3/conf"
@@ -91,6 +92,9 @@ func runR013Preview() bool {
 					state = manager.TunnelStarted
 				}
 				encoder.Encode(state)
+			case manager.GetServicePoliciesMethodType:
+				encoder.Encode(r013routing.ServicePolicies{})
+				encoder.Encode("")
 			case manager.StartMethodType, manager.StopMethodType:
 				var name string
 				decoder.Decode(&name)

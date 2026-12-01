@@ -20,6 +20,9 @@ func TestExplicitConnectionIntentOutlivesTunnel(t *testing.T) {
 	if next, ok := p.alternative(panelRoute{}, []panelRoute{{"Trial", true}}); !ok || !next.native || next.id != "Trial" {
 		t.Fatal("did not retry newly available WG after backoff")
 	}
+	if manualVPNChange.ownsNative(start, "Unrelated", "Trial", start) || manualVPNChange.ownsNative(start, "Trial", "Trial", start-1) || !manualVPNChange.ownsNative(start, "Trial", "Trial", start) {
+		t.Fatal("native route ownership did not match the active intent")
+	}
 	off := setConnectionIntent(false)
 	if off == start || off&1 != 0 {
 		t.Fatal("manual OFF did not invalidate queued switch")
