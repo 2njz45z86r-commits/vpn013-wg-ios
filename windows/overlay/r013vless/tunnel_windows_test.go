@@ -185,13 +185,15 @@ func checkWindowsTunnel(t *testing.T, kind string) {
 		if kind != "vless" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("GITHUB_REPOSITORY") != "2njz45z86r-commits/vpn013-wg-ios" {
 			t.Fatal("unexpected fixture scope")
 		}
-		item, err := Save(link)
-		if err != nil {
-			t.Fatal("fixture import failed")
+		// The installed GUI imports this ephemeral, loopback-fixture credential
+		// through its ordinary edit field. Never log or upload this file.
+		input := filepath.Join(dir, "local-peer-input")
+		if err := os.WriteFile(input, []byte(link), 0600); err != nil {
+			t.Fatal("fixture input creation failed")
 		}
-		defer Delete(item.ID)
+		defer os.Remove(input)
 		marker, _ := json.Marshal(map[string]string{"destination": net.JoinHostPort("198.18.47.97", fmt.Sprint(port)), "nonce": nonce})
-		if err = os.WriteFile(filepath.Join(dir, "vless-ready.json"), marker, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "vless-ready.json"), marker, 0600); err != nil {
 			t.Fatal(err)
 		}
 		deadline := time.Now().Add(4 * time.Minute)

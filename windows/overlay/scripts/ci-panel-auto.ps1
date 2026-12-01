@@ -12,6 +12,9 @@ $projectRoot = Split-Path $PSScriptRoot
 $go = Join-Path $projectRoot '.deps/go/bin/go.exe'
 $env:VPN013_AUTO_FIXTURE_DIR = $fixture
 New-Item -ItemType Directory -Path $fixture | Out-Null
+$runnerSID=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+& icacls.exe $fixture /inheritance:r /grant:r ("*"+$runnerSID+':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' | Out-Null
+if($LASTEXITCODE) {throw 'Could not restrict fixture to the current user and SYSTEM'}
 if (Get-Service -Name 'VPN013WGTunnel$*' -ErrorAction SilentlyContinue) {throw 'Expected empty test runner'}
 $source = Join-Path $fixture 'ci-panel-peer.go'
 python "$env:GITHUB_WORKSPACE/windows/prepare-auto-fixture.py" "$PSScriptRoot/ci-vpn-smoke.go" $source
@@ -46,11 +49,14 @@ public static class PanelControls {
     public static IntPtr MainWindow() {return FindWindow("VPN013 WG UI - Manage Tunnels",null);}
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr w,StringBuilder name,int n);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr w,out uint process);
+    public static uint OwnerProcess(IntPtr w) {uint process; GetWindowThreadProcessId(w,out process); return process;}
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w,int command);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w,uint msg,IntPtr wp,IntPtr lp);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr w,uint msg,IntPtr wp,IntPtr lp,uint flags,uint timeout,out IntPtr result);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr w,uint msg,IntPtr wp,StringBuilder text,uint flags,uint timeout,out IntPtr result);
+    [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] private static extern IntPtr SetInput(IntPtr w,uint msg,IntPtr wp,string text,uint flags,uint timeout,out IntPtr result);
+    public static bool Fill(IntPtr w,string value) {IntPtr result;return SetInput(w,0x000c,IntPtr.Zero,value,2,1000,out result)!=IntPtr.Zero && result!=IntPtr.Zero;}
     public static long Number(IntPtr w,uint msg,long wp,long lp) {
         IntPtr result;
         if(SendMessageTimeout(w,msg,(IntPtr)wp,(IntPtr)lp,2,1000,out result)==IntPtr.Zero) return -1;
@@ -88,7 +94,7 @@ function Find-Control($root,[string]$kind,$name) {
 }
 function Invoke-Button($root,[string]$name) {
     $element = Wait-For {Find-Control $root 'Button' $name} 12 "UI button missing: $name"
-    if (-not [PanelControls]::PostMessage($element,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)) {throw 'Button click was not delivered'}
+    if ([PanelControls]::Number($element,0x00F5,0,0) -eq -1) {throw 'Button click was not delivered'}
 }
 function Read-FixtureDigest {
     # The installed manager writes profiles readable only by SYSTEM. Compare
@@ -125,6 +131,8 @@ try {
     Wait-For { (Test-Path "$fixture/wg-ready") -and (Test-Path "$fixture/vless-ready.json") } 24 'Fixture startup failed' | Out-Null
     Start-Process -FilePath $client -WindowStyle Hidden
     $window = Wait-For { $h=[PanelControls]::MainWindow(); if ($h -ne [IntPtr]::Zero) {return $h} } 45 'Installed GUI did not open on runner desktop'
+    $owner=Get-Process -Id ([PanelControls]::OwnerProcess($window))
+    if ($owner.Path -ine $client -or (Get-FileHash $client).Hash -ne (Get-FileHash (Join-Path $projectRoot 'amd64/VPN013WG.exe')).Hash) {throw 'Window does not belong to the exact installed candidate'}
     [void][PanelControls]::ShowWindow($window,9) # SW_RESTORE
     [void][PanelControls]::SetForegroundWindow($window)
     $confDir = Join-Path $installRoot 'Data/Configurations'
@@ -143,16 +151,29 @@ try {
     if (-not (Find-Control $window 'Button' $caption)) {
         $count=[PanelControls]::Number($tab,0x1304,0,0) # TCM_GETITEMCOUNT
         Write-Output ("Installed tab count: " + $count)
+        # A fresh instance can raise its most recent tab. Native arrow keys
+        # stop at both ends, so explicitly return to the first tab before
+        # traversing the pages as a user would with the keyboard.
+        for($i=0;$i -lt $count -and [PanelControls]::Number($tab,0x130b,0,0) -gt 0;$i++) {
+            [void][PanelControls]::Number($tab,0x100,0x25,0)
+            [void][PanelControls]::Number($tab,0x101,0x25,0)
+        }
         for($i=0;$i -lt $count;$i++) {
-            [void][PanelControls]::Number($tab,0x100,0x27,0) # WM_KEYDOWN, VK_RIGHT
+            if (Find-Control $window 'Button' $caption) {break}
+            [void][PanelControls]::Number($tab,0x100,0x27,0)
             [void][PanelControls]::Number($tab,0x101,0x27,0)
             Start-Sleep -Milliseconds 180
-            if (Find-Control $window 'Button' $caption) {break}
         }
     }
     Write-Output ("Installed selected tab index: " + [PanelControls]::Number($tab,0x130b,0,0))
     $auto=Wait-For {Find-Control $window 'Button' $caption} 10 'Visible VPN013 Auto checkbox missing'
     $list=Wait-For {Find-Control $window 'ListBox' $null} 10 'VLESS profile list missing'
+    $edit=Wait-For {Find-Control $window 'Edit' $null} 10 'VLESS import field missing'
+    $file=Join-Path $fixture 'local-peer-input'
+    try {
+        if (-not [PanelControls]::Fill($edit,[IO.File]::ReadAllText($file))) {throw 'Could not enter the fixture in the import field'}
+        Invoke-Button $window 'Добавить профиль или подписку'
+    } finally {Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue}
     Wait-For {[PanelControls]::SelectProfile($list,'Local')} 10 'Saved VLESS profile missing' | Out-Null
     if ([PanelControls]::Number($auto,0x00F0,0,0) -ne 1) {Invoke-Button $window $caption}
     Wait-For {[PanelControls]::Number($auto,0x00F0,0,0) -eq 1} 5 'Auto checkbox did not turn on' | Out-Null
@@ -166,8 +187,10 @@ try {
     try {
         Wait-For {try {$http.GetStringAsync("http://$($challenge.destination)/nonce").GetAwaiter().GetResult() -ceq $challenge.nonce} catch {$false}} 28 'Working VLESS traffic not observed' | Out-Null
     } finally {$http.Dispose()}
+    Write-Output 'Installed GUI returned the VLESS TCP payload'
     [IO.File]::WriteAllText("$fixture/check-vless-health",'')
     Wait-For {Test-Path -LiteralPath "$fixture/vless-health-ok"} 25 'Production TLS probe did not pass through the working VLESS adapter' | Out-Null
+    Write-Output 'Working VLESS passed the production TLS probe on its own adapter'
     [IO.File]::WriteAllText("$fixture/drop-vless",'')
     Wait-For {$proxy.HasExited} 5 'Failed to stop VLESS peer' | Out-Null
     if ($proxy.ExitCode -ne 0) {throw 'Fixture stopped unexpectedly'}

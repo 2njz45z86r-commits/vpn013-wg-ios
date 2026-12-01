@@ -23,6 +23,13 @@ def stage(repo, target):
     import subprocess
     subprocess.run([sys.executable,str(repo/"windows/stage-panel-routing.py"),str(target)],check=True)
     window=target/"ui"/"managewindow.go"
+    # The VLESS page changes both the normal number of tabs and the position
+    # of the optional updater. Select the actual page when one exists.
+    patch(window,"if mtw.tabs.Pages().Len() != 3 {","if mtw.updatePage == nil {")
+    patch(window,"if mtw.tabs.Pages().Len() == 3 {\n\t\t\tmtw.tabs.SetCurrentIndex(2)",
+          "if mtw.updatePage != nil {\n\t\t\tmtw.tabs.SetCurrentIndex(mtw.tabs.Pages().Index(mtw.updatePage.TabPage))")
+    patch(target/"ui"/"tray.go","tray.mtw.tabs.SetCurrentIndex(2)",
+          "if p := tray.mtw.updatePage; p != nil {\n\t\t\ttray.mtw.tabs.SetCurrentIndex(tray.mtw.tabs.Pages().Index(p.TabPage))\n\t\t}")
     patch(window,"\tlogPage          *LogPage","\tvlessPage        *vlessPage\n\tlogPage          *LogPage")
     patch(window,"\tif mtw.logPage, err = NewLogPage();", "\tif mtw.vlessPage, err = addVlessPage(mtw); err != nil { return nil, err }\n\tif mtw.logPage, err = NewLogPage();")
     patch(window,"func (mtw *ManageTunnelsWindow) Dispose() {","func (mtw *ManageTunnelsWindow) Dispose() {\n\tif mtw.vlessPage != nil { mtw.vlessPage.disposeAuto(); if mtw.vlessPage.session!=nil { mtw.vlessPage.session.Stop() } }")

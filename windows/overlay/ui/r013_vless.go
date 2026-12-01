@@ -58,6 +58,7 @@ func addVlessPage(w *ManageTunnelsWindow) (*vlessPage, error) {
 	ok := false
 	defer func() {
 		if !ok {
+			w.tabs.Pages().Remove(tab)
 			tab.Dispose()
 		}
 	}()
@@ -65,6 +66,11 @@ func addVlessPage(w *ManageTunnelsWindow) (*vlessPage, error) {
 		return nil, err
 	}
 	if err = tab.SetLayout(walk.NewVBoxLayout()); err != nil {
+		return nil, err
+	}
+	// Walk allocates a child control's command ID from its top-level form.
+	// An unattached tab has no form, so button notifications would be lost.
+	if err = w.tabs.Pages().Add(tab); err != nil {
 		return nil, err
 	}
 	edit, err := walk.NewLineEdit(tab)
@@ -292,9 +298,6 @@ func addVlessPage(w *ManageTunnelsWindow) (*vlessPage, error) {
 			p.state.SetText("Выбранные профили удалены.")
 		}
 	})
-	if err = w.tabs.Pages().Add(tab); err != nil {
-		return nil, err
-	}
 	themeWindow(tab)
 	p.refresh()
 	ok = true
