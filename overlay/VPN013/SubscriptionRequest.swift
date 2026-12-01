@@ -74,9 +74,8 @@ enum VPN013SubscriptionRequest {
         url.scheme?.lowercased() == "https" && url.host != nil && url.user == nil && url.password == nil
     }
     static func compatibilityURL(_ original: URL) -> URL {
-        // An optimization for the deployed issuer's documented URI contract.
-        // Unknown publishers retain their original URL. Rejection falls back
-        // once to the original URL without changing the device identifier.
+        // The issuer's original URL can include full JSON groups and QUIC profiles.
+        // Offer its URI representation only if the original format is rejected.
         guard original.host?.lowercased() == "connect.vpn555.shop", [8443, 8444].contains(original.port ?? 443),
               original.path.range(of: "^/sub/[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
               var parts = URLComponents(url: original, resolvingAgainstBaseURL: false),

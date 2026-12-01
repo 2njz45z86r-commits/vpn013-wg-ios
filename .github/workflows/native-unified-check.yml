@@ -11,7 +11,7 @@ concurrency:
 jobs:
   native:
     # The biometric shard runs on the same Apple Silicon architecture as the device.
-    runs-on: ${{ matrix.shard == 'coreC' && 'macos-26' || 'macos-26-intel' }}
+    runs-on: ${{ matrix.shard == 'coreC' && (github.run_attempt > 1 && 'macos-15' || 'macos-26') || 'macos-26-intel' }}
     timeout-minutes: 65
     strategy:
       fail-fast: false
@@ -21,6 +21,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Select a compatible Xcode on the alternate standard Apple Silicon image
+        if: matrix.shard == 'coreC' && github.run_attempt > 1
+        run: |
+          test "$(uname -m)" = arm64
+          test -d /Applications/Xcode_26.3.app/Contents/Developer
+          echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
       - name: Check exact shard partition and evidence rejection guards
         env:
           PYTHONDONTWRITEBYTECODE: '1'

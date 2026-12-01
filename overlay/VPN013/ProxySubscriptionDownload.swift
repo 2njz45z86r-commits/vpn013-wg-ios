@@ -15,9 +15,9 @@ final class ProxySubscriptionDownload: NSObject, URLSessionDataDelegate {
         cancel()
         guard VPN013SubscriptionRequest.isSecure(url), UUID(uuidString: identifier) != nil else { completion(.failure(.transport)); return }
         original = url; self.kind = kind; self.identifier = identifier; self.completion = completion
-        let preferred = VPN013SubscriptionRequest.compatibilityURL(url)
-        fallback = preferred == url ? nil : url
-        begin(preferred)
+        let compatibility = VPN013SubscriptionRequest.compatibilityURL(url)
+        fallback = compatibility == url ? nil : compatibility
+        begin(url)
     }
     private func begin(_ url: URL) {
         let previous = session; session = nil; previous?.invalidateAndCancel(); received = Data()
@@ -36,7 +36,7 @@ final class ProxySubscriptionDownload: NSObject, URLSessionDataDelegate {
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard session === self.session else { completionHandler(.cancel); return }
         guard let http = response as? HTTPURLResponse else { completionHandler(.cancel); finish(.failure(.transport)); return }
-        if [400, 404].contains(http.statusCode), let url = fallback {
+        if [400, 404, 406, 415].contains(http.statusCode), let url = fallback {
             fallback = nil; completionHandler(.cancel); begin(url); return
         }
         guard http.statusCode == 200 else { completionHandler(.cancel); finish(.failure(.http(http.statusCode))); return }
