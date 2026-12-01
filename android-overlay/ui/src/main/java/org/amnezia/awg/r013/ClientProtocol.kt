@@ -10,6 +10,8 @@ object ClientProtocol {
     const val BOT = "https://t.me/vpn013_com_bot"
     const val WEBSITE = "https://vpn013.com"
     val origins = listOf("https://connect.vpn555.shop:8443", "https://connect.vpn555.shop:8444")
+    const val RELEASE_PATH = "/client/releases/vpn013-wg/android"
+    private const val RELEASE_CATALOG = "https://vpn013.com/miniapp/releases/vpn013-wg/android"
     private val id = Regex("^[a-f0-9]{12}$")
     private val hash = Regex("^[a-f0-9]{64}$")
     @Volatile private var nativeTrialFixture: ((String,String?) -> JSONObject)?=null
@@ -62,13 +64,24 @@ object ClientProtocol {
         }
         require(ProfileRegistry.digest(digest.toString()) == s.getString("revision")) { "Не совпадает контрольная сумма списка" }
     }
+    internal fun lithuanianDefault(server: JSONObject, current: String): String? {
+        val offered = server.getString("name")
+        if (server.getString("id") != "ma_ge" || offered !in setOf("Lithuania", "Литва")) return null
+        val match = Regex("""(?:Georgia|Грузия)( \([1-9][0-9]*\))?""").matchEntire(current) ?: return null
+        return offered + match.groupValues[1]
+    }
     fun mappingComplete(mapping: JSONObject, snapshot: JSONObject, profiles: JSONObject): Boolean {
         val servers = snapshot.getJSONArray("servers")
         val expected = (0 until servers.length()).map { servers.getJSONObject(it).getString("id") }.toSet()
         val keys = mapping.keys().asSequence().toSet()
         if (keys != expected) return false
         val ids = keys.map { mapping.getJSONObject(it).getString("profileID") }
-        return ids.toSet().size == ids.size && ids.all { profiles.has(it) }
+        if (ids.toSet().size != ids.size || ids.any { !profiles.has(it) }) return false
+        return (0 until servers.length()).none { index ->
+            val server = servers.getJSONObject(index)
+            val record = profiles.getJSONObject(mapping.getJSONObject(server.getString("id")).getString("profileID"))
+            lithuanianDefault(server, record.getString("name")) != null
+        }
     }
     /** All ownership, local-edit checks and replacements commit in ONE atomic document. */
     fun apply(registry: ProfileRegistry, document: JSONObject): Int {
@@ -92,7 +105,9 @@ object ClientProtocol {
                 val oldID = mapping.optJSONObject(sid)?.optString("profileID")
                 val record = oldID?.let { profiles.optJSONObject(it) } ?: ProfileRegistry.add(profiles,
                     ProfileRegistry.uniqueName(profiles, server.getString("name")), ProfileRegistry.parse(canonical))
-                // Keep the user's chosen display name; backend server ID is authoritative.
+                lithuanianDefault(server, record.getString("name"))?.let { label ->
+                    record.put("name", ProfileRegistry.uniqueName(profiles, label, record.getString("id")))
+                }
                 record.put("config", canonical)
                 newMapping.put(sid, JSONObject().put("profileID", record.getString("id")).put("hash", ProfileRegistry.digest(canonical)))
             }
@@ -122,19 +137,37 @@ object ClientProtocol {
     /** Credentials are sent only to fixed HTTPS origins, never to redirects. */
     fun request(path: String, capability: String? = null): JSONObject {
         require(path.matches(Regex("^/client/(releases/vpn013-wg/android|awg/[a-f0-9]{12}/android)$")))
+        val publicCatalog = path == RELEASE_PATH
+        require(!publicCatalog || capability == null)
         if (capability != null) require(Regex("^[A-Za-z0-9_-]{43}$").matches(capability))
         if (org.amnezia.awg.BuildConfig.DEBUG) nativeTrialFixture?.let { return it(path,capability) }
         var last: Exception? = null
-        for (origin in origins) {
-            val connection = URL(origin + path).openConnection() as HttpsURLConnection
+        val serviceURLs = origins.map { it + path }
+        val urls = if (publicCatalog) listOf(RELEASE_CATALOG) + serviceURLs else serviceURLs
+        for (url in urls) {
+            val connection = URL(url).openConnection() as HttpsURLConnection
             try {
-                connection.connectTimeout = 15000; connection.readTimeout = 95000; connection.instanceFollowRedirects = false; connection.useCaches = false
+                connection.connectTimeout = if (publicCatalog) 8000 else 15000
+                connection.readTimeout = if (publicCatalog) 12000 else 95000
+                connection.instanceFollowRedirects = false; connection.useCaches = false
                 connection.setRequestProperty("Accept", "application/json")
                 if (capability != null) { connection.requestMethod = "POST"; connection.setRequestProperty("Authorization", "Bearer $capability"); connection.doOutput = true; connection.setFixedLengthStreamingMode(0); connection.outputStream.close() }
                 val code = connection.responseCode
+                val jsonResponse = connection.contentType.orEmpty().substringBefore(';').trim().equals("application/json", ignoreCase = true)
+                if (publicCatalog && (code != 200 || !jsonResponse)) {
+                    throw java.io.IOException("Некорректный ответ каталога обновлений (HTTP $code)")
+                }
                 check(code !in listOf(401,403,410)) { "Доступ к заявке закончился или отозван. Откройте бота." }
-                check(code == 200 && connection.contentType.orEmpty().substringBefore(';') == "application/json") { "Сервис обновления вернул неподходящий ответ" }
-                return JSONObject(connection.inputStream.use { String(ArchiveReader.bounded(it, 1_048_576), Charsets.UTF_8) })
+                check(code == 200 && jsonResponse) { "Сервис обновления вернул неподходящий ответ" }
+                val data = connection.inputStream.use { String(ArchiveReader.bounded(it, 1_048_576), Charsets.UTF_8) }
+                if (!publicCatalog) return JSONObject(data)
+                try {
+                    return JSONObject(data).also { ClientUpdates.validateRelease(it) }
+                } catch (e: org.json.JSONException) {
+                    throw java.io.IOException("Повреждён каталог обновлений", e)
+                } catch (e: IllegalArgumentException) {
+                    throw java.io.IOException("Не удалось проверить сведения о выпуске", e)
+                }
             } catch (e: java.io.IOException) { last = e }
             finally { connection.disconnect() }
         }

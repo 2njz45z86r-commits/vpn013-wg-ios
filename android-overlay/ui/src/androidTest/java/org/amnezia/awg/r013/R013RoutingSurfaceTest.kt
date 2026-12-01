@@ -172,6 +172,23 @@ class R013RoutingSurfaceTest {
             }
         }
     }
+    @Test fun mergedVlessTabDeletesOnlySelectedLegacyRecords() = runBlocking {
+        registry.vault.edit { it.put("selectedSection", "INCY") }
+        val original = registry.vault.read().getJSONObject("proxyProfiles")
+        activity = instrumentation.startActivitySync(Intent(context, R013HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as R013HomeActivity
+        await { node { it.text?.toString() == "VLESS · 6" } != null }
+        tap("Удалить выбранные профили…")
+        tap("HAPP Server 1"); tap("INCY Server 2"); tap("Удалить (2)")
+        await { node { it.text?.toString() == "VLESS · 4" } != null }
+        val after = registry.vault.read().getJSONObject("proxyProfiles")
+        for (id in original.keys()) {
+            val value = original.getJSONObject(id)
+            if (value.getString("name") in setOf("HAPP Server 1", "INCY Server 2")) assertFalse(after.has(id))
+            else assertEquals(value.toString(), after.getJSONObject(id).toString())
+        }
+        assertEquals(3, registry.records().size)
+    }
+
     @Test fun bNativeSelectorsAndExclusiveOffDefaultModesRunInEverySection() = runBlocking {
         activity = instrumentation.startActivitySync(Intent(context, R013HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as R013HomeActivity
         for (section in sections) {
@@ -195,7 +212,8 @@ class R013RoutingSurfaceTest {
             } finally { instrumentation.removeMonitor(monitor) }
             tap("Настройки и обновления", true); tap("Маршрутизация")
             await { node { it.text?.toString() == "Далее (0)" && !it.isEnabled } != null }
-            tap("Выбрать все"); await { node { it.text?.toString() == "Далее (3)" && it.isEnabled } != null }
+            val count = if (section == "HAPP" || section == "INCY") 6 else 3
+            tap("Выбрать все"); await { node { it.text?.toString() == "Далее ($count)" && it.isEnabled } != null }
             tap("Снять выбор"); await { node { it.text?.toString() == "Далее (0)" && !it.isEnabled } != null }
             tap("$section Server 1"); tap("$section Server 2"); tap("Далее (2)")
             val serviceOnly = "VPN только для выбранных сервисов"; val serviceBypass = "Выбранные сервисы без VPN"

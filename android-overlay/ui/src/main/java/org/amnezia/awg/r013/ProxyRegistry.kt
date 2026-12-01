@@ -15,6 +15,11 @@ class ProxyRegistry(private val vault: PrivateVault) {
             .map { record -> Record(record.getString("id"), decode(record)) }.toList()
     }
 
+    fun catalog(section: ProxyProfile.Section): List<Record> = when (section) {
+        ProxyProfile.Section.HAPP, ProxyProfile.Section.INCY -> list(ProxyProfile.Section.HAPP) + list(ProxyProfile.Section.INCY)
+        else -> list(section)
+    }
+
     /** Parse everything before entering the vault transaction: invalid imports preserve prior data. */
     fun importText(section: ProxyProfile.Section, text: String): List<String> {
         val profiles = ProxyImport.parse(text, section)

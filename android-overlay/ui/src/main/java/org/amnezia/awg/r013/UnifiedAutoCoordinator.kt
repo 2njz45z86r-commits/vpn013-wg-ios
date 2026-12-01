@@ -154,5 +154,5 @@ object UnifiedAutoCoordinator {
             connection.responseCode == 204
         } catch (_: Exception) { false } finally { connection?.disconnect() }
     }
-    fun label(section: String): String = when(section) { "HAPP" -> "Happ"; "INCY" -> "INCY"; "BLACKTEMPLE" -> "BlackTemple"; else -> "AmneziaWG" }
+    fun label(section: String): String = when(section) { "HAPP", "INCY" -> "VLESS"; "BLACKTEMPLE" -> "BlackTemple"; else -> "AmneziaWG" }
 }

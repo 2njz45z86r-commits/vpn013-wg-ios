@@ -151,7 +151,7 @@ class R013HomeActivity : AppCompatActivity() {
         }
         content.addView(toolbar, LinearLayout.LayoutParams(-1, dp(64)))
         val tabs = horizontal()
-        listOf("HAPP", "INCY", "AMNEZIAWG", "BLACKTEMPLE").forEach { section ->
+        listOf("HAPP", "AMNEZIAWG", "BLACKTEMPLE").forEach { section ->
             tabs.addView(button(UnifiedAutoCoordinator.label(section)) {
                 selectedSection = section; listSignature = ""
                 lifecycleScope.launch {
@@ -169,7 +169,7 @@ class R013HomeActivity : AppCompatActivity() {
                         it in listOf("AMNEZIAWG", "HAPP", "INCY", "BLACKTEMPLE")
                     } ?: "AMNEZIAWG"
             }
-            if (!incomingSection) selectedSection = rememberedSection
+            if (!incomingSection) selectedSection = catalogSection(rememberedSection)
             listSignature = ""
         }
         automaticToggle = MaterialButton(this, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
@@ -226,6 +226,7 @@ class R013HomeActivity : AppCompatActivity() {
         allPing = button("Проверить пинг") { pingAll() }
         heading.addView(allPing, LinearLayout.LayoutParams(-2, -2))
         content.addView(heading)
+        content.addView(button("Удалить выбранные профили…") { chooseProfilesToDelete() })
         content.addView(text("Пинг адреса сервера · по текущему маршруту", 12).apply { setTextColor(color(R.color.r013_secondary)); setPadding(0, 0, 0, dp(12)) })
         rows = vertical(); content.addView(rows)
         val footer = button("Разработчик · @R013_Support") { open("https://t.me/R013_Support") }.apply {
@@ -271,7 +272,7 @@ class R013HomeActivity : AppCompatActivity() {
         if (intent.action==Intent.ACTION_VIEW && intent.data?.scheme.equals("vpn013",true)) {
             try {
                 val (section,text)=ProxySubscription.handoff(intent.data.toString())
-                incomingSection=true;selectedSection=section;listSignature="";intent.action=null
+                incomingSection=true;selectedSection=catalogSection(section);listSignature="";intent.action=null
                 if(section=="AMNEZIAWG") fileResult.launch(arrayOf("application/zip","application/x-zip-compressed","text/plain","application/octet-stream"))
                 else if(importDialog?.isShowing != true) showProxyInput(ProxyProfile.Section.valueOf(section),text ?: "")
                 else feedback("Сначала завершите ввод текущего ключа. Введённый текст сохранён.")
@@ -290,14 +291,14 @@ class R013HomeActivity : AppCompatActivity() {
                         if (bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4b.toByte()) ArchiveReader.ownerSection(bytes) else null
                     }
                 }
-                if (identified != null) { incomingSection = true; selectedSection = identified; listSignature = ""; renderRows() }
-                importFileInSection(uri)
+                if (identified != null) { incomingSection = true; selectedSection = catalogSection(identified); listSignature = ""; renderRows() }
+                importFileInSection(uri, identified ?: selectedSection)
             } catch (_: Exception) { feedback("Не удалось открыть файл. Прежние профили сохранены.") }
         }
     }
-    private fun importFileInSection(uri: Uri) {
-        if (selectedSection != "AMNEZIAWG") {
-            val section = ProxyProfile.Section.valueOf(selectedSection)
+    private fun importFileInSection(uri: Uri, sourceSection: String) {
+        if (sourceSection != "AMNEZIAWG") {
+            val section = ProxyProfile.Section.valueOf(sourceSection)
             lifecycleScope.launch {
                 try {
                     val text = withContext(Dispatchers.IO) { contentResolver.openInputStream(uri)!!.use { input ->
@@ -369,6 +370,43 @@ class R013HomeActivity : AppCompatActivity() {
             }
         }.setNegativeButton("Закрыть", null).show()
     }
+    private fun catalogSection(stored: String): String = if (stored == "INCY") "HAPP" else stored
+
+    private fun chooseProfilesToDelete() {
+        val section = selectedSection
+        lifecycleScope.launch {
+            try {
+                val entries = withContext(Dispatchers.IO) {
+                    if (section == "AMNEZIAWG") registry.records().map { it.getString("id") to it.getString("name") }
+                    else proxyStore.catalog(ProxyProfile.Section.valueOf(section)).map { it.id to it.profile.name }
+                }.sortedBy { it.second }
+                if (entries.isEmpty()) { feedback("В этом разделе нет профилей"); return@launch }
+                val checked = BooleanArray(entries.size)
+                val dialog = MaterialAlertDialogBuilder(this@R013HomeActivity)
+                    .setTitle("Удалить с этого устройства")
+                    .setMultiChoiceItems(entries.map { it.second }.toTypedArray(), checked) { d, index, enabled ->
+                        checked[index] = enabled
+                        (d as androidx.appcompat.app.AlertDialog).getButton(-1).apply {
+                            isEnabled = checked.any { it }
+                            text = "Удалить (${checked.count { it }})"
+                        }
+                    }.setNegativeButton("Отмена", null)
+                    .setPositiveButton("Удалить (0)") { _, _ ->
+                        val ids = entries.filterIndexed { index, _ -> checked[index] }.map { it.first }
+                        launchOffline {
+                            val removed = registry.vault.edit { document ->
+                                val records = document.getJSONObject(if (section == "AMNEZIAWG") "profiles" else "proxyProfiles")
+                                ids.count { id -> records.remove(id) != null }
+                            }
+                            "Удалено профилей: $removed"
+                        }
+                    }.create()
+                dialog.setOnShowListener { dialog.getButton(-1).isEnabled = false }
+                dialog.show()
+            } catch (_: Exception) { feedback("Не удалось загрузить список профилей") }
+        }
+    }
+
     private fun createAuto() {
         MaterialAlertDialogBuilder(this).setTitle("Создать режим Авто?")
             .setMessage("Используются 1–30 обычных профилей из этого приложения. После двух неудачных проверок подключения или подтверждённой задержки больше 1200 мс Авто выберет следующий. Ключи и настройки исходных профилей сохранятся. Существующий режим Авто будет заменён. При одном сервере резерва нет.")
@@ -380,7 +418,9 @@ class R013HomeActivity : AppCompatActivity() {
     } }
     private suspend fun renderRows(force: Boolean = false) {
         if (selectedSection != "AMNEZIAWG") { renderProxyRows(); return }
-        val tunnels = Application.getTunnelManager().getTunnels().toList()
+        val tunnels = Application.getTunnelManager().getTunnels().toList().sortedByDescending {
+            it.name.replace('-', ' ').equals("Auto WG", ignoreCase = true)
+        }
         val signature = tunnels.joinToString { it.name + it.state.toString() + it.connectionStatus.toString() } + connecting + applyingAutomatic + pings.toString()
         if (!force && signature == listSignature) return
         listSignature = signature; rows.removeAllViews(); countLabel.text = "Профили · ${tunnels.size}"
@@ -395,7 +435,7 @@ class R013HomeActivity : AppCompatActivity() {
             val labels = vertical().apply { minimumHeight = dp(48); gravity = Gravity.CENTER_VERTICAL }
             labels.addView(text(tunnel.name, 18, true))
             if (registry.isAuto(tunnel.name)) labels.addView(text("Автоматический выбор", 12).apply { setTextColor(color(R.color.r013_secondary)) })
-            else if (tunnel.state == Tunnel.State.UP) labels.addView(text(if (tunnel.connectionStatus == ObservableTunnel.ConnectionStatus.CONNECTED) "Рукопожатие подтверждено" else "Проверяется соединение", 12).apply { setTextColor(color(R.color.r013_secondary)) })
+            if (tunnel.state == Tunnel.State.UP) labels.addView(text(if (tunnel.connectionStatus == ObservableTunnel.ConnectionStatus.CONNECTED) "Рукопожатие подтверждено" else "Проверяется соединение", 12).apply { setTextColor(color(R.color.r013_secondary)) })
             // Same contract as the iPhone client: tap switches, a 2 s hold opens settings.
             tapOrHold(row, "${tunnel.name}", { if (!connecting && !applyingAutomatic) connect(tunnel, tunnel.state != Tunnel.State.UP) }) { profileMenu(tunnel) }
             row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
@@ -527,7 +567,7 @@ class R013HomeActivity : AppCompatActivity() {
     }
     private suspend fun renderProxyCurrent() {
         val section = ProxyProfile.Section.valueOf(selectedSection)
-        val records = withContext(Dispatchers.IO) { proxyStore.list(section) }
+        val records = withContext(Dispatchers.IO) { proxyStore.catalog(section) }
         val active = ProxyVpnService.activeId
         val requested = ProxyVpnService.requestedId
         val record = records.firstOrNull { it.id == active || it.id == requested }
@@ -548,14 +588,14 @@ class R013HomeActivity : AppCompatActivity() {
             if (ownsActive) append(trafficLines(identity, stats?.let { counter(it, "rx") }, stats?.let { counter(it, "tx") }))
             currentMeasurement?.takeIf { it.first == identity }?.let { append(it.second?.let { ms -> "\nПинг адреса: $ms мс" } ?: "\nПинг адреса недоступен") }
         }
-        val rules = record?.let { withContext(Dispatchers.IO) { ProxyRouting.effective(registry.vault, section.name, it.id) } }
+        val rules = record?.let { withContext(Dispatchers.IO) { ProxyRouting.effective(registry.vault, it.profile.section.name, it.id) } }
         routingDetails.text = when (rules?.mode) {
             "only" -> "VPN только для выбранных приложений · ${rules.packages.size}"
             "except" -> "Выбранные приложения без VPN · ${rules.packages.size}"
             else -> if (rules?.russianDirect == true && android.os.Build.VERSION.SDK_INT >= 33) "Российские IP-сети — напрямую; остальные — через VPN" else if (record != null) "Все IP-сети — через VPN" else ""
         }
         val serviceMode = record?.let { withContext(Dispatchers.IO) {
-            runCatching { ServiceRoutingStore.read(registry.vault.read(), ApplicationRoutingStore.reference(section.name, it.id)).mode }.getOrNull()
+            runCatching { ServiceRoutingStore.read(registry.vault.read(), ApplicationRoutingStore.reference(it.profile.section.name, it.id)).mode }.getOrNull()
         } }
         val appSuffix = if (rules?.mode == "only" || rules?.mode == "except") "\n${routingDetails.text}" else ""
         if (serviceMode == "only") routingDetails.text = "VPN только для выбранных сервисов IPv4 · DNS профиля через VPN$appSuffix"
@@ -632,7 +672,7 @@ class R013HomeActivity : AppCompatActivity() {
     }
     private suspend fun renderProxyRows() {
         val section = ProxyProfile.Section.valueOf(selectedSection)
-        val records = withContext(Dispatchers.IO) { proxyStore.list(section) }
+        val records = withContext(Dispatchers.IO) { proxyStore.catalog(section) }
         val signature = selectedSection + records.joinToString { it.id } + ProxyVpnService.activeId + ProxyVpnService.requestedId + UnifiedAutoCoordinator.busy
         allPing.isEnabled = records.isNotEmpty() && batchJob?.isActive != true
         if (listSignature == signature) return
@@ -676,7 +716,7 @@ class R013HomeActivity : AppCompatActivity() {
                 "Протокол: VLESS · ${record.profile.transport.uppercase()} · ${if (record.profile.security == "reality") "Reality" else record.profile.security.uppercase()}" +
                 (if (record.profile.options["flow"] == "xtls-rprx-vision") " · Vision" else "") +
                 "\nМаскировка: ${record.profile.serverName.ifEmpty { "—" }}")
-            .setPositiveButton("Маршрутизация") { _, _ -> proxyApplications(record.id) }
+            .setPositiveButton("Маршрутизация") { _, _ -> proxyApplications(record) }
             .setNeutralButton("Удалить") { _, _ -> launchOffline { proxyStore.delete(record.id); "Профиль удалён" } }
             .setNegativeButton("Закрыть", null).create().apply {
                 setOnShowListener { window?.decorView?.tag = "vpn013.proxy.configuration.${record.id}" }
@@ -689,8 +729,8 @@ class R013HomeActivity : AppCompatActivity() {
         UnifiedAutoCoordinator.connect(this, UnifiedAutoCoordinator.Candidate(record.profile.section.name, id))
         listSignature = ""
     }
-    private fun proxyApplications(id: String) {
-        applicationRouting(selectedSection, setOf(id))
+    private fun proxyApplications(record: ProxyRegistry.Record) {
+        applicationRouting(record.profile.section.name, setOf(record.id))
     }
     private fun routingServers() {
         val section = selectedSection
@@ -698,26 +738,40 @@ class R013HomeActivity : AppCompatActivity() {
             try {
                 val entries = withContext(Dispatchers.IO) {
                     if (section == "AMNEZIAWG") registry.records().map { ApplicationRoutingUI.Server(it.getString("id"), it.getString("name")) }
-                    else proxyStore.list(ProxyProfile.Section.valueOf(section)).map { ApplicationRoutingUI.Server(it.id, it.profile.name) }
+                    else proxyStore.catalog(ProxyProfile.Section.valueOf(section)).map { ApplicationRoutingUI.Server(it.id, it.profile.name) }
                 }.sortedBy { it.title }
                 if (entries.isEmpty()) feedback("Сначала добавьте конфигурацию в этот раздел")
                 else ApplicationRoutingUI.servers(this@R013HomeActivity, section, entries) { ids -> serviceRouting(section, ids) }
             } catch (_: Exception) { feedback("Не удалось открыть список серверов. Прежние правила сохранены.") }
         }
     }
+    private fun storedGroups(document: org.json.JSONObject, section: String, ids: Set<String>): Map<String, List<String>> {
+        if (section != "HAPP") return mapOf(section to ids.toList())
+        val profiles = document.getJSONObject("proxyProfiles")
+        return ids.groupBy { id ->
+            profiles.getJSONObject(id).getString("section").also { check(catalogSection(it) == section) }
+        }
+    }
+
     private fun serviceRouting(section: String, ids: Set<String>) {
         lifecycleScope.launch {
             try {
                 val catalog = withContext(Dispatchers.IO) { ServiceRoutingCatalog.shared(this@R013HomeActivity) }
                 val previous = withContext(Dispatchers.IO) {
                     val document = registry.vault.read()
-                    ids.map { ServiceRoutingStore.read(document, ApplicationRoutingStore.reference(section, it)) }.distinct()
+                    storedGroups(document, section, ids).flatMap { (kind, members) ->
+                        members.map { ServiceRoutingStore.read(document, ApplicationRoutingStore.reference(kind, it)) }
+                    }.distinct()
                         .singleOrNull() ?: ServiceRoutingCatalog.Selection()
                 }
                 ServiceRoutingUI.edit(this@R013HomeActivity, catalog, previous, { applicationRouting(section, ids) }) { selection, close ->
                     lifecycleScope.launch {
                         try {
-                            OfflineChanges.apply { ServiceRoutingStore.save(registry.vault, section, ids, selection, catalog) }
+                            OfflineChanges.apply {
+                                storedGroups(registry.vault.read(), section, ids).forEach { (kind, members) ->
+                                    ServiceRoutingStore.save(registry.vault, kind, members.toSet(), selection, catalog)
+                                }
+                            }
                             close(); listSignature = ""; renderCurrent()
                             feedback("Правила сохранены для серверов: ${ids.size}. Они применяются при следующем подключении.")
                         } catch (error: Exception) { feedback(error.message ?: "Прежние правила сохранены. Повторите действие.") }
@@ -731,13 +785,19 @@ class R013HomeActivity : AppCompatActivity() {
             try {
                 val previous = withContext(Dispatchers.IO) {
                     val document = registry.vault.read()
-                    ids.map { ApplicationRoutingStore.read(document, ApplicationRoutingStore.reference(section, it)) }.distinct()
+                    storedGroups(document, section, ids).flatMap { (kind, members) ->
+                        members.map { ApplicationRoutingStore.read(document, ApplicationRoutingStore.reference(kind, it)) }
+                    }.distinct()
                         .singleOrNull() ?: ApplicationRoutingStore.Selection()
                 }
                 ApplicationRoutingUI.edit(this@R013HomeActivity, previous) { selection, close ->
                     lifecycleScope.launch {
                         try {
-                            OfflineChanges.apply { ApplicationRoutingStore.save(registry.vault, section, ids, selection) }
+                            OfflineChanges.apply {
+                                storedGroups(registry.vault.read(), section, ids).forEach { (kind, members) ->
+                                    ApplicationRoutingStore.save(registry.vault, kind, members.toSet(), selection)
+                                }
+                            }
                             close(); listSignature = ""; renderCurrent()
                             feedback("Правила сохранены для серверов: ${ids.size}. Они применяются при следующем подключении.")
                         } catch (error: Exception) { feedback(error.message ?: "Прежние правила сохранены. Повторите действие.") }
@@ -779,7 +839,7 @@ class R013HomeActivity : AppCompatActivity() {
         batchJob = lifecycleScope.launch {
             val limit = Semaphore(4)
             try {
-                val records = withContext(Dispatchers.IO) { proxyStore.list(section) }
+                val records = withContext(Dispatchers.IO) { proxyStore.catalog(section) }
                 records.map { record -> async {
                     val result = limit.withPermit { withContext(Dispatchers.IO) { runCatching { EndpointPing.measure(record.profile.host) }.getOrNull() } }
                     pings["proxy:${record.id}"] = record.profile.host to result

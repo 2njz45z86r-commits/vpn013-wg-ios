@@ -334,6 +334,32 @@ class R013InstrumentedTest {
         try { OfflineChanges.apply { registry.vault.edit { it.put("schema",2) } }; fail("Invalid schema accepted") } catch (_: IllegalStateException) { }
         assertEquals(before,registry.vault.read().toString())
     }
+    @Test fun lithuaniaRenameRetainsBoundProfileAndKey() = runBlocking {
+        val order = "001122334455"
+        val cfg = config()
+        fun named(name: String): JSONObject {
+            val doc = document(order, listOf("ma_ge" to cfg))
+            val snap = doc.getJSONObject("snapshot")
+            snap.getJSONArray("servers").getJSONObject(0).put("name", name)
+            snap.put("revision", ProfileRegistry.digest("ma_ge\n" + name + "\n" + cfg + "\n"))
+            return doc
+        }
+        val old = named("Georgia")
+        OfflineChanges.apply { ClientProtocol.apply(registry, old) }
+        val previous = registry.record("Georgia")
+        val id = previous.getString("id")
+        val fresh = named("Lithuania")
+        val snap = fresh.getJSONObject("snapshot")
+        val root = registry.vault.read()
+        val mapping = root.getJSONObject("orders").getJSONObject(order).getJSONObject("mapping")
+        assertFalse(ClientProtocol.mappingComplete(mapping, snap, root.getJSONObject("profiles")))
+        OfflineChanges.apply { ClientProtocol.apply(registry, fresh); ClientProtocol.apply(registry, fresh) }
+        assertEquals(id, registry.record("Lithuania").getString("id"))
+        assertEquals(previous.getString("config"), registry.record("Lithuania").getString("config"))
+        assertFalse(registry.names().contains("Georgia"))
+        OfflineChanges.apply { registry.rename("Lithuania", "Мой профиль"); ClientProtocol.apply(registry, fresh) }
+        assertEquals(id, registry.record("Мой профиль").getString("id"))
+    }
     @Test fun bPlatformPreferredBinding() = runBlocking {
         val base = config(); val iphone = base.replace("Address = 10.13.99.2/32", "Address = 10.13.99.2/32\nMTU = 1280")
         val android = base.replace("Address = 10.13.99.2/32", "Address = 10.13.99.2/32\nMTU = 1420")
