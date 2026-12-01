@@ -13,7 +13,7 @@ def change(before, after):
 
 change("packet := buffer[offset:]", """packet := buffer[offset:]
         if len(packet)>=28 && packet[0]==0x45 && packet[9]==17 &&
-           net.IP(packet[16:20]).Equal(net.IPv4(10,13,99,1)) &&
+           net.IP(packet[16:20]).Equal(net.IPv4(198,18,47,98)) &&
            binary.BigEndian.Uint16(packet[22:24])==33871 {
             reply:=append([]byte(nil),packet...)
             copy(reply[12:16],packet[16:20]);copy(reply[16:20],packet[12:16])

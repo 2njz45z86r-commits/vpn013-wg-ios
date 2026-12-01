@@ -198,20 +198,31 @@ try {
     if ($adapter.Status -ne 'Up') {throw 'VLESS TUN was not up when traffic failed'}
     # No UI input is sent until the application has initiated the AWG service.
     Wait-For {(Get-Service -Name 'VPN013WGTunnel$R013CISmoke' -ErrorAction SilentlyContinue).Status -eq 'Running'} 105 'App did not switch automatically to AmneziaWG' | Out-Null
-    $udp = New-Object Net.Sockets.UdpClient
-    try {
-        $udp.Client.ReceiveTimeout = 900
-        $udp.Connect('10.13.99.1',33871)
-        $nonce = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
-        Wait-For {
-            try {
-                [void]$udp.Send($nonce,$nonce.Length)
-                $from = [Net.IPEndPoint]::new([Net.IPAddress]::Any,0)
-                $answer = $udp.Receive([ref]$from)
-                $from.Address.ToString() -eq '10.13.99.1' -and [Convert]::ToBase64String($answer) -ceq [Convert]::ToBase64String($nonce)
-            } catch {$false}
-        } 16 'AWG did not return the application payload' | Out-Null
-    } finally {$udp.Dispose()}
+    # SCM reports Running before Windows finishes assigning the tunnel's
+    # addresses and routes. The benchmark host only answers inside this peer.
+    $target = [Net.IPAddress]::Parse('198.18.47.98')
+    $nonce = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+    Wait-For {
+        $address=Get-NetIPAddress -InterfaceAlias 'R013CISmoke' -AddressFamily IPv4 -ErrorAction SilentlyContinue
+        $address | Where-Object { $_.IPAddress -eq '10.13.99.2' -and $_.AddressState -eq 'Preferred' }
+    } 35 'AWG service started but its IPv4 address did not become ready' | Out-Null
+    Write-Output 'Fallback started its selected AWG adapter and assigned the fixture address'
+    Wait-For {
+        $route=Find-NetRoute -RemoteIPAddress $target.IPAddressToString -ErrorAction SilentlyContinue
+        $route | Where-Object InterfaceAlias -eq 'R013CISmoke'
+    } 20 'Windows did not select the AWG interface for the benchmark destination' | Out-Null
+    Wait-For {
+        $udp=[Net.Sockets.UdpClient]::new([Net.Sockets.AddressFamily]::InterNetwork)
+        try {
+            $udp.Client.ReceiveTimeout=1000
+            $udp.Connect($target,33871)
+            [void]$udp.Send($nonce,$nonce.Length)
+            $from=[Net.IPEndPoint]::new([Net.IPAddress]::Any,0)
+            $answer=$udp.Receive([ref]$from)
+            $from.Address.Equals($target) -and $from.Port -eq 33871 -and [Convert]::ToBase64String($answer) -ceq [Convert]::ToBase64String($nonce)
+        } catch { $false } finally { $udp.Dispose() }
+    } 22 'AWG did not return the application payload' | Out-Null
+    Write-Output 'The normal Windows route returned the application UDP challenge through AWG'
     $stats = & "$installRoot/awg.exe" show R013CISmoke latest-handshakes
     $stamp = [long](($stats | Select-Object -First 1) -split '\s+')[-1]
     if ($LASTEXITCODE -or $stamp -lt [DateTimeOffset]::UtcNow.AddMinutes(-2).ToUnixTimeSeconds()) {throw 'Fresh AWG handshake missing'}
