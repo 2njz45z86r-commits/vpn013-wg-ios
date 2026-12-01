@@ -6,7 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha1"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
@@ -24,7 +24,7 @@ import (
 	"time"
 )
 
-func fixtureCertificate(t *testing.T, ip net.IP) (string, string) {
+func fixtureCertificate(t *testing.T, ip net.IP) (string, string, string) {
 	t.Helper()
 	priv, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if e != nil {
@@ -52,17 +52,8 @@ func fixtureCertificate(t *testing.T, ip net.IP) (string, string) {
 	if e = os.WriteFile(kp, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0600); e != nil {
 		t.Fatal(e)
 	}
-	hash := sha1.Sum(der)
-	thumb := hex.EncodeToString(hash[:])
-	if e = exec.Command("certutil.exe", "-user", "-addstore", "Root", crt).Run(); e != nil {
-		t.Fatal(e)
-	}
-	t.Cleanup(func() {
-		if e := exec.Command("certutil.exe", "-user", "-delstore", "Root", thumb).Run(); e != nil {
-			t.Error("could not remove fixture certificate")
-		}
-	})
-	return crt, kp
+	hash := sha256.Sum256(der)
+	return crt, kp, hex.EncodeToString(hash[:])
 }
 func TestDisposableWindowsTunnel(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("VPN013_TEST_PEER") == "" {
@@ -107,7 +98,7 @@ func TestDisposableWindowsTunnel(t *testing.T) {
 	}
 	peerPort := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
-	crt, kp := fixtureCertificate(t, ip)
+	crt, kp, pin := fixtureCertificate(t, ip)
 	id := fixtureID(t)
 	peer := map[string]any{"log": map[string]string{"loglevel": "none"}, "inbounds": []any{map[string]any{"listen": ip.String(), "port": peerPort, "protocol": "vless", "settings": map[string]any{"decryption": "none", "clients": []any{map[string]string{"id": id}}}, "streamSettings": map[string]any{"network": "tcp", "security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": crt, "keyFile": kp}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"redirect": echo.Addr().String()}}}}
 	raw, _ := json.Marshal(peer)
@@ -133,7 +124,7 @@ func TestDisposableWindowsTunnel(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	prof, e := Parse("vless://" + id + "@" + addr + "?security=tls&sni=fixture.vpn013.test&type=tcp#Local")
+	prof, e := Parse("vless://" + id + "@" + addr + "?security=tls&sni=fixture.vpn013.test&type=tcp&pcs=" + pin + "#Local")
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -67,7 +67,7 @@ func Parse(raw string) (Profile, error) {
 			return p, invalid
 		}
 		switch k {
-		case "type", "security", "encryption", "sni", "fp", "pbk", "sid", "spx", "flow", "alpn", "host", "path", "serviceName", "authority", "mode", "headerType", "allowInsecure", "insecure", "extra", "packetEncoding":
+		case "type", "security", "encryption", "sni", "fp", "pbk", "sid", "spx", "flow", "alpn", "host", "path", "serviceName", "authority", "mode", "headerType", "allowInsecure", "insecure", "extra", "packetEncoding", "pcs":
 		default:
 			return p, invalid
 		}
@@ -180,6 +180,18 @@ func Parse(raw string) (Profile, error) {
 	opts := map[string]any{"serverName": host}
 	if fp := q.Get("fp"); fp != "" {
 		opts["fingerprint"] = fp
+	}
+	if pins := q.Get("pcs"); pins != "" {
+		if security != "tls" {
+			return p, invalid
+		}
+		for _, pin := range strings.Split(pins, ",") {
+			b, err := hex.DecodeString(strings.ReplaceAll(strings.TrimSpace(pin), ":", ""))
+			if err != nil || len(b) != 32 {
+				return p, invalid
+			}
+		}
+		opts["pinnedPeerCertSha256"] = pins
 	}
 	if security == "reality" {
 		pk, err := base64.RawURLEncoding.DecodeString(q.Get("pbk"))
