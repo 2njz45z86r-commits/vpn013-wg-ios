@@ -3,6 +3,7 @@ package r013vless
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -25,6 +26,14 @@ func TestPanelLoopbackTraffic(t *testing.T) {
 	engine := os.Getenv("VPN013_PANEL_TEST_CORE")
 	if engine == "" {
 		t.Skip("requires pinned Xray peer binary")
+	}
+	core := filepath.Join(t.TempDir(), "VPN013Engine.exe")
+	binary, err := payload.ReadFile("payload/VPN013Engine.exe")
+	if err != nil {
+		t.Fatal("embedded Windows engine missing")
+	}
+	if err = os.WriteFile(core, binary, 0700); err != nil {
+		t.Fatal(err)
 	}
 	const host = "127.0.0.1"
 	allocate := func(t *testing.T) int {
@@ -152,7 +161,11 @@ func TestPanelLoopbackTraffic(t *testing.T) {
 			}
 			server := map[string]any{"inbounds": []any{map[string]any{"listen": host, "port": port, "protocol": protocol, "settings": settings, "streamSettings": st}},
 				"outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"redirect": echo.Addr().String(), "finalRules": []any{map[string]any{"action": "allow", "ip": []string{"127.0.0.1/32"}, "port": fmt.Sprint(echoPort)}, map[string]any{"action": "block"}}}}}}
-			client := object{"outbounds": []object{profile.Outbound}}
+			client := object{}
+			production, e := Config(profile)
+			if e != nil || json.Unmarshal(production, &client) != nil {
+				t.Fatal("production config build failed")
+			}
 			if strings.HasPrefix(proto, "auto-") {
 				probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 				defer probe.Close()
@@ -178,7 +191,32 @@ func TestPanelLoopbackTraffic(t *testing.T) {
 			}
 			start(t, server)
 			client["inbounds"] = []object{{"listen": host, "port": entry, "protocol": "dokodemo-door", "settings": object{"address": host, "port": echoPort, "network": "tcp,udp"}}}
-			start(t, client)
+			// Use the same embedded executable and framed startup reader as the GUI.
+			raw, e := json.Marshal(client)
+			if e != nil {
+				t.Fatal(e)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+			t.Cleanup(cancel)
+			cmd := exec.CommandContext(ctx, core)
+			input, e := cmd.StdinPipe()
+			if e != nil {
+				t.Fatal(e)
+			}
+			output, e := cmd.StdoutPipe()
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = cmd.Start(); e != nil {
+				t.Fatal(e)
+			}
+			t.Cleanup(func() { input.Close(); _ = cmd.Wait() })
+			if _, e = input.Write(append(raw, '\n')); e != nil {
+				t.Fatal(e)
+			}
+			if !readCoreReady(output) {
+				t.Fatal("embedded engine rejected the generated outbound")
+			}
 			for _, network := range []string{"tcp4", "udp4"} {
 				payload := []byte(fixtureID(t))
 				deadline := time.Now().Add(12 * time.Second)

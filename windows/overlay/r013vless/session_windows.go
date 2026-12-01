@@ -89,6 +89,22 @@ func placeCore(dir string) (string, func(), error) {
 	}
 	return helper, cleanup, nil
 }
+
+// A supported legacy protocol can emit a deprecation notice before startup
+// completes. Only the exact control frames sent by VPN013Engine report its state.
+func readCoreReady(stdout io.Reader) bool {
+	scanner := bufio.NewScanner(stdout)
+	for scanner.Scan() {
+		switch {
+		case bytes.Equal(scanner.Bytes(), []byte("ready")):
+			return true
+		case bytes.Equal(scanner.Bytes(), []byte("failed")):
+			return false
+		}
+	}
+	return false
+}
+
 func Start(p Profile) (*Session, error) {
 	dir, err := privateDir()
 	if err != nil {
@@ -127,8 +143,7 @@ func Start(p Profile) (*Session, error) {
 	ready := make(chan bool, 1)
 	session := &Session{input: input, Done: done}
 	go func() {
-		sc := bufio.NewScanner(out)
-		ok := sc.Scan() && bytes.Equal(sc.Bytes(), []byte("ready"))
+		ok := readCoreReady(out)
 		ready <- ok
 		if !ok {
 			session.Stop()
