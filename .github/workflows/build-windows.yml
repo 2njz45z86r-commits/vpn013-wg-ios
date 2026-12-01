@@ -14,7 +14,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: windows-1.5.7
+  group: windows-1.5.8
   cancel-in-progress: false
 jobs:
   security-review:
@@ -158,10 +158,10 @@ jobs:
       - name: Require static and complete SDK ICE verification before installation
         working-directory: vpn013-wg-windows
         run: |
-          ./scripts/validate-native-msi.ps1 -MsiPath 'installer/dist/VPN013WG-1.5.7-amd64.msi'
-          $ice=Get-Content -LiteralPath 'installer/dist/VPN013WG-1.5.7-amd64.msi.ice-validation.json' -Raw | ConvertFrom-Json
+          ./scripts/validate-native-msi.ps1 -MsiPath 'installer/dist/VPN013WG-1.5.8-amd64.msi'
+          $ice=Get-Content -LiteralPath 'installer/dist/VPN013WG-1.5.8-amd64.msi.ice-validation.json' -Raw | ConvertFrom-Json
           if ($ice.exitCode -ne 0 -or !$ice.noErrorOrWarning -or !$ice.iceMessagesPresent) {throw 'Exact MSI lacks complete SDK ICE acceptance'}
-          Copy-Item -LiteralPath 'installer/dist/VPN013WG-1.5.7-amd64.msi.ice-validation.json' -Destination (Join-Path $env:RUNNER_TEMP 'r013-msi-ice-validation.json')
+          Copy-Item -LiteralPath 'installer/dist/VPN013WG-1.5.8-amd64.msi.ice-validation.json' -Destination (Join-Path $env:RUNNER_TEMP 'r013-msi-ice-validation.json')
       - name: Test install, native AWG traffic, repair and uninstall
         working-directory: vpn013-wg-windows
         run: |
@@ -174,7 +174,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: windows-1.5.7-native-evidence
+          name: windows-1.5.8-native-evidence
           path: |
             ${{ runner.temp }}/hourly-product-report
             ${{ runner.temp }}/r013-ui-*.json
@@ -182,6 +182,7 @@ jobs:
             ${{ runner.temp }}/r013-traffic-*.png
             ${{ runner.temp }}/r013-services.png
             ${{ runner.temp }}/r013-in-place-upgrade.json
+            ${{ runner.temp }}/r013-panel-auto.json
             ${{ runner.temp }}/windows-go-findings.enc.json
             ${{ runner.temp }}/windows-go-provenance.json
             ${{ runner.temp }}/r013-default-acl-proof.json
@@ -195,12 +196,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $msi=Join-Path $PWD 'installer/dist/VPN013WG-1.5.7-amd64.msi'
-          $sourceNamed=Join-Path $env:RUNNER_TEMP 'VPN013WG-1.5.7-windows-source.zip'
+          $msi=Join-Path $PWD 'installer/dist/VPN013WG-1.5.8-amd64.msi'
+          $sourceNamed=Join-Path $env:RUNNER_TEMP 'VPN013WG-1.5.8-windows-source.zip'
           $native=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'hourly-product-report/verification.json') -Raw | ConvertFrom-Json
           if ($native.top_level -ne 139 -or $native.fail -ne 0 -or $native.skip -ne 0) {throw 'Incomplete native service-routing inventory'}
           $upgrade=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'r013-in-place-upgrade.json') -Raw | ConvertFrom-Json
-          if ($upgrade.from -ne '1.5.6' -or $upgrade.to -ne '1.5.7' -or $upgrade.oldMSISHA256 -ne '4b3e1e94ad2c2df1fd441a5857693a6b1eefb4cd5cc808e8da606b1eb3d1d68c' -or !$upgrade.sameUpgradeCode -or !$upgrade.singleInstalledProduct -or !$upgrade.withoutUninstall -or !$upgrade.existingDataBytesPreserved -or !$upgrade.syntheticDPAPIDecrypts) {throw 'In-place 1.5.6 upgrade evidence incomplete'}
+          if ($upgrade.from -ne '1.5.7' -or $upgrade.to -ne '1.5.8' -or $upgrade.oldMSISHA256 -ne '10499a0817d107899cd2c77df84d54f7b4fef517e30c63bd5747a56c9efa7822' -or !$upgrade.sameUpgradeCode -or !$upgrade.singleInstalledProduct -or !$upgrade.withoutUninstall -or !$upgrade.existingDataBytesPreserved -or !$upgrade.syntheticDPAPIDecrypts) {throw 'In-place 1.5.7 upgrade evidence incomplete'}
           $scenarios=@('manual-no-stats','auto','auto-no-stats','update-offer','power','traffic','services')
           foreach ($scenario in $scenarios) {
             $ui=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP ("r013-ui-"+$scenario+".json")) -Raw | ConvertFrom-Json
@@ -212,12 +213,12 @@ jobs:
           $goEvidence=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'windows-go-provenance.json') -Raw | ConvertFrom-Json
           $encryptedReport=Join-Path $env:RUNNER_TEMP 'windows-go-findings.enc.json'
           if ($goEvidence.sourceCommit -ne $env:GITHUB_SHA -or $goEvidence.runId -ne $env:GITHUB_RUN_ID -or $goEvidence.status -ne 'pass' -or $goEvidence.all34ControlsApproved -ne $false -or $goEvidence.goModSHA256 -ne (Get-FileHash -LiteralPath 'go.mod' -Algorithm SHA256).Hash.ToLower() -or $goEvidence.goSumSHA256 -ne (Get-FileHash -LiteralPath 'go.sum' -Algorithm SHA256).Hash.ToLower() -or $goEvidence.encryptedReportSHA256 -ne (Get-FileHash -LiteralPath $encryptedReport -Algorithm SHA256).Hash.ToLower()) {throw 'Go dependency evidence differs from tested source'}
-          $provenance=[ordered]@{app='vpn013-wg';platform='windows';version='1.5.7';build=10;sourceSHA256=(Get-FileHash -LiteralPath $sourceNamed -Algorithm SHA256).Hash.ToLower();msiSHA256=(Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLower();exeSHA256=(Get-FileHash -LiteralPath 'amd64/VPN013WG.exe' -Algorithm SHA256).Hash.ToLower();runId=$env:GITHUB_RUN_ID;commit=$env:GITHUB_SHA;nativeHandshakeAndICMP=$true;installerPreservedData=$true;nativeUIScenarios=$scenarios.Count;serviceChooserChecks=8;adaptiveTrafficChecks=8;nativePowerButtonChecks=10;nativeUpdateOfferScenario=$true;inPlaceUpgradeFrom='1.5.6';upgradeSourceMSISHA256=$upgrade.oldMSISHA256;serviceWFPOnlyBypassAndCleanup=$true;nativeTopLevelTests=$native.top_level;nativeSubtests=$native.subtests;nativeTestFailures=$native.fail;nativeTestSkips=$native.skip;goModSHA256=$goEvidence.goModSHA256;goSumSHA256=$goEvidence.goSumSHA256;goModuleOnlyRecordsForPrivateReview=$goEvidence.moduleOnlyRecordsForPrivateReview;hourlyInactiveVPNComparison=$true;actualHourlyFirstDelaySeconds=30;actualHourlyIntervalSeconds=3600}
+          $provenance=[ordered]@{app='vpn013-wg';platform='windows';version='1.5.8';build=11;sourceSHA256=(Get-FileHash -LiteralPath $sourceNamed -Algorithm SHA256).Hash.ToLower();msiSHA256=(Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLower();exeSHA256=(Get-FileHash -LiteralPath 'amd64/VPN013WG.exe' -Algorithm SHA256).Hash.ToLower();runId=$env:GITHUB_RUN_ID;commit=$env:GITHUB_SHA;nativeHandshakeAndICMP=$true;installerPreservedData=$true;nativeUIScenarios=$scenarios.Count;serviceChooserChecks=8;adaptiveTrafficChecks=8;nativePowerButtonChecks=10;nativeUpdateOfferScenario=$true;inPlaceUpgradeFrom='1.5.7';upgradeSourceMSISHA256=$upgrade.oldMSISHA256;serviceWFPOnlyBypassAndCleanup=$true;nativeTopLevelTests=$native.top_level;nativeSubtests=$native.subtests;nativeTestFailures=$native.fail;nativeTestSkips=$native.skip;goModSHA256=$goEvidence.goModSHA256;goSumSHA256=$goEvidence.goSumSHA256;goModuleOnlyRecordsForPrivateReview=$goEvidence.moduleOnlyRecordsForPrivateReview;hourlyInactiveVPNComparison=$true;actualHourlyFirstDelaySeconds=30;actualHourlyIntervalSeconds=3600}
           $provenance | ConvertTo-Json | Set-Content -LiteralPath 'installer/dist/windows-build-provenance.json' -Encoding utf8
           $notes=@'
-          VPN013 Windows x64 1.5.7 (build 10).
+          VPN013 Windows x64 1.5.8 (build 11).
 
-          The disposable Windows runner tests an in-place upgrade from the exact released 1.5.6 MSI, preservation of existing data and synthetic protected data, native AWG traffic, repair and uninstall. The service-routing inventory requires all 139 top-level tests with no failures or skips, including actual WFP ONLY/BYPASS and cleanup. Seven native UI scenarios include the service chooser and adaptive traffic display; captures are retained for review.
+          The disposable Windows runner tests an in-place upgrade from the exact released 1.5.7 MSI, preservation of existing data and synthetic protected data, native AWG traffic, repair and uninstall. The service-routing inventory requires all 139 top-level tests with no failures or skips, including actual WFP ONLY/BYPASS and cleanup. Seven native UI scenarios include the service chooser and adaptive traffic display; captures are retained for review.
 
           Service routing supports the owner catalog for eligible full-IPv4 WireGuard profiles. Only-selected and bypass-selected modes are mutually exclusive and off by default; original profile keys and configuration remain unchanged. IPv6 retains its existing policy. Domain-only catalog entries cannot be applied by this WireGuard engine, and an oversized selection is rejected before applying changes.
 
@@ -233,17 +234,17 @@ jobs:
           retention-days: 7
           if-no-files-found: error
           path: |
-            vpn013-wg-windows/installer/dist/VPN013WG-1.5.7-amd64.msi
+            vpn013-wg-windows/installer/dist/VPN013WG-1.5.8-amd64.msi
             vpn013-wg-windows/installer/dist/windows-build-provenance.json
             vpn013-wg-windows/installer/dist/release-notes.md
-            ${{ runner.temp }}/VPN013WG-1.5.7-windows-source.zip
+            ${{ runner.temp }}/VPN013WG-1.5.8-windows-source.zip
       - name: Publish checked Windows installer only when explicitly requested
         if: success() && github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         working-directory: vpn013-wg-windows
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $msi=Join-Path $PWD 'installer/dist/VPN013WG-1.5.7-amd64.msi'
-          $sourceNamed=Join-Path $env:RUNNER_TEMP 'VPN013WG-1.5.7-windows-source.zip'
-          gh release create windows-1.5.7 $msi $sourceNamed 'installer/dist/windows-build-provenance.json' --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'VPN013 Windows 1.5.7' --notes-file 'installer/dist/release-notes.md'
+          $msi=Join-Path $PWD 'installer/dist/VPN013WG-1.5.8-amd64.msi'
+          $sourceNamed=Join-Path $env:RUNNER_TEMP 'VPN013WG-1.5.8-windows-source.zip'
+          gh release create windows-1.5.8 $msi $sourceNamed 'installer/dist/windows-build-provenance.json' --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'VPN013 Windows 1.5.8' --notes-file 'installer/dist/release-notes.md'
           if ($LASTEXITCODE -ne 0) {throw 'Release publication failed'}

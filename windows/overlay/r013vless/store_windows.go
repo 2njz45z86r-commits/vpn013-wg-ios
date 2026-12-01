@@ -46,7 +46,7 @@ func readProfile(key registry.Key, id string) (Profile, error) {
 	if err != nil {
 		return Profile{}, err
 	}
-	if len(blob) == 0 || len(blob) > 65536 {
+	if len(blob) == 0 || len(blob) > maxStoredProfile+65536 {
 		return Profile{}, invalid
 	}
 	raw, err := dpapi.Decrypt(blob, "VPN013:"+id)

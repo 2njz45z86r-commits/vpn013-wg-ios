@@ -6,7 +6,7 @@ $projectRoot=Split-Path $PSScriptRoot -Parent
 $versionSource=Get-Content -LiteralPath (Join-Path $projectRoot 'version/version.go') -Raw
 if ($versionSource -notmatch 'Number\s*=\s*"([\d.]+)"') {throw 'Missing application version'}
 $releaseVersion=$Matches[1]
-if ($releaseVersion -ne '1.5.7') {throw 'Native MSI builder is pinned to Windows 1.5.7'}
+if ($releaseVersion -ne '1.5.8') {throw 'Native MSI builder is pinned to Windows 1.5.8'}
 Set-Location -LiteralPath $projectRoot
 $env:PATH="$projectRoot\.deps\llvm-mingw-20231128-ucrt-x86_64\bin;$projectRoot\.deps;$env:PATH"
 $driver="$projectRoot\.deps\official-extracted\AmneziaWG\wintun.dll"

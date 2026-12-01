@@ -100,7 +100,7 @@ function Cab-Names([string]$path) {
 $template=(Resolve-Path -LiteralPath $TemplateMsi).Path
 $source=(Resolve-Path -LiteralPath $SourceRoot).Path
 $payload=(Resolve-Path -LiteralPath $PayloadRoot).Path
-$TargetVersion='1.5.7'
+$TargetVersion='1.5.8'
 $output=[IO.Path]::GetFullPath($OutputMsi)
 $workParent=if($env:RUNNER_TEMP){[IO.Path]::GetFullPath($env:RUNNER_TEMP)}else{[IO.Path]::GetDirectoryName($output)}
 $work=[IO.Path]::Combine($workParent,'native-msi-'+[guid]::NewGuid().ToString('N'))
@@ -111,14 +111,14 @@ Assert ($payload -eq $source) 'Release payload must come from the prepared sourc
 Assert ($output -ne $template -and !(Test-Path -LiteralPath $output)) 'Output must be new and distinct from template'
 Assert (!(Test-Path -LiteralPath $work)) 'Private work directory already exists'
 $versionText=Get-Content -LiteralPath (Join-Path $source 'version/version.go') -Raw
-Assert ($versionText -match 'Number\s*=\s*"1\.5\.7"') 'Release source/version mismatch'
+Assert ($versionText -match 'Number\s*=\s*"1\.5\.8"') 'Release source/version mismatch'
 Assert ((Test-Path -LiteralPath (Join-Path $source 'installer/wireguard.wxs')) -and (Test-Path -LiteralPath (Join-Path $source 'installer/customactions.c'))) 'Installer source missing'
 foreach($pin in @($ExpectedSourceManifestSha256,$ExpectedInstallerWxsSha256,$ExpectedCustomActionsSourceSha256)) {Assert ($pin -match '^[0-9a-fA-F]{64}$') 'Release source SHA-256 pins are required'}
 Assert ((Hash (Join-Path $source 'SOURCE-MANIFEST.json')) -eq $ExpectedSourceManifestSha256.ToLowerInvariant()) 'Source manifest pin mismatch'
 Assert ((Hash (Join-Path $source 'installer/wireguard.wxs')) -eq $ExpectedInstallerWxsSha256.ToLowerInvariant()) 'Installer layout source pin mismatch'
 Assert ((Hash (Join-Path $source 'installer/customactions.c')) -eq $ExpectedCustomActionsSourceSha256.ToLowerInvariant()) 'Custom actions source pin mismatch'
-Assert ($ExpectedInstallerWxsSha256 -eq '4f2291a8aeda1cafefca419c620663bfc0d15ebf161c754d4fef7f63776f6191') 'Prepared MSI layout differs from the reviewed 1.5.7 source'
-Assert ($ExpectedCustomActionsSourceSha256 -eq '0d3b37a4f2a7308da0433c8483c55bf0fb8cedc228d1927c4bcdc6a3d8527ea2') 'Custom actions source differs from the reviewed 1.5.7 source'
+Assert ($ExpectedInstallerWxsSha256 -eq '4f2291a8aeda1cafefca419c620663bfc0d15ebf161c754d4fef7f63776f6191') 'Prepared MSI layout differs from the reviewed 1.5.8 source'
+Assert ($ExpectedCustomActionsSourceSha256 -eq '0d3b37a4f2a7308da0433c8483c55bf0fb8cedc228d1927c4bcdc6a3d8527ea2') 'Custom actions source differs from the reviewed 1.5.8 source'
 $sourceManifest=Get-Content -LiteralPath (Join-Path $source 'SOURCE-MANIFEST.json') -Raw | ConvertFrom-Json
 foreach($entry in @(@('installer/wireguard.wxs',$ExpectedInstallerWxsSha256),@('installer/customactions.c',$ExpectedCustomActionsSourceSha256),@('version/version.go',(Hash (Join-Path $source 'version/version.go'))))) {
     $listed=@($sourceManifest | Where-Object {$_.path -eq ('vpn013-wg-windows/'+$entry[0])})

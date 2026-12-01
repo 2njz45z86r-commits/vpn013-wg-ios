@@ -2,22 +2,35 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"github.com/amnezia-vpn/amneziawg-windows-client/manager"
+	"github.com/amnezia-vpn/amneziawg-windows-client/r013routing"
 	"github.com/amnezia-vpn/amneziawg-windows-client/r013vless"
 	"github.com/tailscale/walk"
 	"github.com/tailscale/win"
+	"time"
 )
 
 type vlessPage struct {
 	*walk.TabPage
-	rows               []r013vless.Saved
-	list               *walk.ListBox
-	state              *walk.TextLabel
-	toggle             *walk.PushButton
-	session            *r013vless.Session
-	active             string
-	starting, disposed bool
+	rows                                               []r013vless.Saved
+	list                                               *walk.ListBox
+	state                                              *walk.TextLabel
+	toggle                                             *walk.PushButton
+	session                                            *r013vless.Session
+	active                                             string
+	starting, disposed, importBusy, probing, switching bool
+	auto                                               *walk.CheckBox
+	runtimeScope                                       *r013routing.PanelScope
+	autoNativeScope                                    *r013routing.PanelScope
+	autoNative                                         string
+	observe                                            string
+	failures                                           int
+	nextProbe                                          time.Time
+	tried                                              map[string]bool
+	watchStop                                          chan struct{}
+	generation                                         uint64
 }
 
 func (p *vlessPage) refresh() {
@@ -57,13 +70,23 @@ func addVlessPage(w *ManageTunnelsWindow) (*vlessPage, error) {
 	if err != nil {
 		return nil, err
 	}
-	edit.SetCueBanner("Вставьте ключ vless://")
+	edit.SetCueBanner("Ключ подключения или HTTPS-ссылка подписки")
 	edit.SetPasswordMode(true)
 	add, err := walk.NewPushButton(tab)
 	if err != nil {
 		return nil, err
 	}
-	add.SetText("Добавить ключ")
+	add.SetText("Добавить профиль или подписку")
+	clipboard, err := walk.NewPushButton(tab)
+	if err != nil {
+		return nil, err
+	}
+	clipboard.SetText("Импорт из буфера обмена")
+	p.auto, err = walk.NewCheckBox(tab)
+	if err != nil {
+		return nil, err
+	}
+	p.auto.SetText("Авто · переключать профиль при потере связи")
 	p.list, err = walk.NewListBoxWithStyle(tab, win.LBS_EXTENDEDSEL)
 	if err != nil {
 		return nil, err
@@ -87,27 +110,72 @@ func addVlessPage(w *ManageTunnelsWindow) (*vlessPage, error) {
 		return nil, err
 	}
 	remove.SetText("Удалить выбранные")
-	add.Clicked().Attach(func() {
-		rec, e := r013vless.Save(edit.Text())
-		if e != nil {
-			p.state.SetText("Не удалось добавить ключ. Проверьте ссылку VLESS и параметры соединения.")
+	importProfiles := func(raw string) {
+		if p.importBusy {
 			return
 		}
-		edit.SetText("")
-		p.refresh()
-		for i, r := range p.rows {
-			if r.ID == rec.ID {
-				p.list.SetSelectedIndexes([]int{i})
-				break
-			}
+		p.importBusy = true
+		p.state.SetText("Импорт профилей…")
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		go func() {
+			defer cancel()
+			rows, err := r013vless.Import(ctx, raw)
+			w.Synchronize(func() {
+				if p.disposed {
+					return
+				}
+				p.importBusy = false
+				if err != nil {
+					p.state.SetText("Не удалось импортировать профили. Проверьте ссылку или содержимое подписки.")
+					return
+				}
+				edit.SetText("")
+				p.refresh()
+				for i, r := range p.rows {
+					if r.ID == rows[0].ID {
+						p.list.SetSelectedIndexes([]int{i})
+						break
+					}
+				}
+				p.state.SetText(fmt.Sprintf("Профилей импортировано: %d.", len(rows)))
+			})
+		}()
+	}
+	add.Clicked().Attach(func() { importProfiles(edit.Text()) })
+	clipboard.Clicked().Attach(func() {
+		raw, err := walk.Clipboard().Text()
+		if err != nil || raw == "" {
+			p.state.SetText("В буфере обмена нет текста.")
+			return
 		}
-		if p.session == nil {
-			p.state.SetText("Профиль сохранён.")
-		}
+		importProfiles(raw)
 	})
 	p.toggle.Clicked().Attach(func() {
+		if p.autoNative != "" {
+			t := manager.Tunnel{Name: p.autoNative}
+			if st, e := t.State(); e == nil && st == manager.TunnelStarted {
+				setConnectionIntent(false)
+				p.tried = nil
+				p.autoNative = ""
+				if t.Stop() != nil {
+					p.state.SetText("Не удалось отключить AmneziaWG.")
+					return
+				}
+				p.toggle.SetText("Подключить")
+				return
+			}
+			p.autoNative = ""
+		}
+		if p.switching || p.auto.Checked() && p.session == nil && !p.starting && p.tried != nil && manualVPNChange.Load()&1 != 0 {
+			setConnectionIntent(false)
+			p.tried = nil
+			p.toggle.SetText("Подключить")
+			p.state.SetText("Автопереход отменён.")
+			return
+		}
 		if p.session != nil {
-			p.state.SetText("Отключение VLESS…")
+			setConnectionIntent(false)
+			p.state.SetText("Отключение…")
 			p.toggle.SetEnabled(false)
 			p.session.Stop()
 			return
@@ -120,61 +188,82 @@ func addVlessPage(w *ManageTunnelsWindow) (*vlessPage, error) {
 			p.state.SetText("Выберите один профиль для подключения.")
 			return
 		}
+		row := p.rows[ids[0]]
+		profile, err := r013vless.Load(row.ID)
+		if err != nil {
+			p.state.SetText("Не удалось открыть выбранный профиль.")
+			return
+		}
+		if profile.TelegramURL != "" {
+			if walk.MsgBox(w, "Открыть Telegram?", "Передать Telegram адрес и секрет выбранного прокси?", walk.MsgBoxYesNo|walk.MsgBoxDefButton2) == walk.DlgCmdYes {
+				externalLink(w, profile.TelegramURL)
+			}
+			return
+		}
+		if profile.PlainTransport() && walk.MsgBox(w, "Подключить профиль без шифрования?", "Профиль передаёт данные до прокси без шифрования туннеля. Продолжить?", walk.MsgBoxYesNo|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
+			return
+		}
 		if !IsAdmin {
 			p.state.SetText("Для запуска сетевого адаптера требуются права администратора.")
 			return
 		}
-		if st, e := manager.IPCClientGlobalState(); e != nil || st != manager.TunnelStopped {
+		if s, err := manager.IPCClientGlobalState(); err != nil || s != manager.TunnelStopped {
 			p.state.SetText("Сначала отключите соединение AmneziaWG.")
 			return
 		}
-		row := p.rows[ids[0]]
-		profile, e := r013vless.Load(row.ID)
-		if e != nil {
-			p.state.SetText("Не удалось открыть выбранный ключ.")
+		p.generation = setConnectionIntent(true)
+		p.tried = nil
+		p.failures = 0
+		p.observe = ""
+		p.nextProbe = time.Now().Add(10 * time.Second)
+		if profile.NativeConfig != "" {
+			tunnel, err := nativePanelTunnel(row.ID, profile)
+			if err == nil {
+				p.generation = setNativeIntent(tunnel.Name, true)
+				err = tunnel.Start()
+			} else {
+				setConnectionIntent(false)
+			}
+			if err != nil {
+				p.state.SetText("Не удалось открыть туннель AmneziaWG.")
+				return
+			}
+			w.tabs.SetCurrentIndex(0)
 			return
 		}
-		p.active = row.ID
-		p.starting = true
-		p.state.SetText("Запуск VLESS…")
-		p.toggle.SetEnabled(false)
-		go func() {
-			s, e := r013vless.Start(profile)
-			w.Synchronize(func() {
-				p.starting = false
-				if p.disposed {
-					if s != nil {
-						s.Stop()
-					}
-					return
-				}
-				p.toggle.SetEnabled(true)
-				if e != nil {
-					p.active = ""
-					p.state.SetText("Не удалось запустить VLESS. Проверьте параметры профиля и установку драйвера.")
-					return
-				}
-				p.session = s
-				p.toggle.SetText("Отключить")
-				p.state.SetText("Туннель запущен · " + row.Name)
-				if st, e := manager.IPCClientGlobalState(); e != nil || st != manager.TunnelStopped {
-					s.Stop()
-				}
-				go func() {
-					<-s.Done
-					w.Synchronize(func() {
-						if !p.disposed && p.session == s {
-							p.active = ""
-							p.session = nil
-							p.toggle.SetEnabled(true)
-							p.toggle.SetText("Подключить")
-							p.state.SetText("VLESS отключён.")
-						}
-					})
-				}()
-			})
-		}()
+		p.startProxy(w, row, profile)
 	})
+	p.auto.CheckedChanged().Attach(func() {
+		already := p.runtimeScope
+		if !p.auto.Checked() {
+			p.generation = setConnectionIntent(false)
+		} else if p.session != nil || p.starting {
+			if already != nil {
+				p.generation = newIntent(true, already).generation
+			} else {
+				p.generation = setConnectionIntent(true)
+			}
+		} else if name, _, ok := nativeRoutes(); ok && name != "" {
+			if name == p.autoNative && p.autoNativeScope != nil {
+				p.generation = newIntent(true, p.autoNativeScope).generation
+			} else {
+				p.generation = setNativeIntent(name, true)
+			}
+		} else {
+			p.generation = setConnectionIntent(false)
+		}
+		p.toggle.SetText("Подключить")
+		if p.session != nil {
+			p.toggle.SetText("Отключить")
+		}
+		p.observe = ""
+		p.failures = 0
+		p.tried = nil
+		if p.auto.Checked() {
+			p.nextProbe = time.Now().Add(10 * time.Second)
+		}
+	})
+	p.watchAuto(w)
 	remove.Clicked().Attach(func() {
 		ids := p.list.SelectedIndexes()
 		if len(ids) == 0 {
@@ -186,7 +275,7 @@ func addVlessPage(w *ManageTunnelsWindow) (*vlessPage, error) {
 				return
 			}
 		}
-		if walk.MsgBox(w, "Удалить выбранные профили?", fmt.Sprintf("Будут удалены локальные профили VLESS (%d).", len(ids)), walk.MsgBoxYesNo|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
+		if walk.MsgBox(w, "Удалить выбранные профили?", fmt.Sprintf("Будут удалены локальные профили (%d).", len(ids)), walk.MsgBoxYesNo|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
 			return
 		}
 		for _, i := range ids {

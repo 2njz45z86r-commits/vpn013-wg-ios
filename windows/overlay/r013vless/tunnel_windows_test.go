@@ -59,6 +59,11 @@ func TestDisposableWindowsTunnel(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("VPN013_TEST_PEER") == "" {
 		t.Skip("requires disposable Windows runner")
 	}
+	for _, kind := range []string{"vless", "hysteria"} {
+		t.Run(kind, func(t *testing.T) { checkWindowsTunnel(t, kind) })
+	}
+}
+func checkWindowsTunnel(t *testing.T, kind string) {
 	// Pick the interface used by the runner. UDP Dial determines a route without sending a datagram.
 	nic, e := net.Dial("udp4", "192.0.2.1:9")
 	if e != nil {
@@ -112,6 +117,15 @@ func TestDisposableWindowsTunnel(t *testing.T) {
 		}
 	})
 	peer := map[string]any{"log": map[string]string{"loglevel": "debug", "error": peerLog}, "inbounds": []any{map[string]any{"listen": ip.String(), "port": peerPort, "protocol": "vless", "settings": map[string]any{"decryption": "none", "clients": []any{map[string]string{"id": id}}}, "streamSettings": map[string]any{"network": "tcp", "security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": crt, "keyFile": kp}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"redirect": echo.Addr().String(), "finalRules": allowed}}}}
+	if kind == "hysteria" {
+		i := peer["inbounds"].([]any)[0].(map[string]any)
+		i["protocol"] = "hysteria"
+		i["settings"] = object{"version": 2, "clients": []object{{"auth": id}}}
+		s := i["streamSettings"].(map[string]any)
+		s["network"] = "hysteria"
+		s["hysteriaSettings"] = object{"version": 2}
+		s["tlsSettings"].(map[string]any)["alpn"] = []string{"h3"}
+	}
 	raw, _ := json.Marshal(peer)
 	pc := filepath.Join(t.TempDir(), "peer.json")
 	if e = os.WriteFile(pc, raw, 0600); e != nil {
@@ -124,7 +138,7 @@ func TestDisposableWindowsTunnel(t *testing.T) {
 	defer func() { cmd.Process.Kill(); cmd.Wait() }()
 	deadline := time.Now().Add(8 * time.Second)
 	addr := net.JoinHostPort(ip.String(), fmt.Sprint(peerPort))
-	for {
+	for kind == "vless" {
 		c, e := net.DialTimeout("tcp4", addr, 150*time.Millisecond)
 		if e == nil {
 			c.Close()
@@ -135,7 +149,33 @@ func TestDisposableWindowsTunnel(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	prof, e := Parse("vless://" + id + "@" + addr + "?security=tls&sni=fixture.vpn013.test&type=tcp&pcs=" + pin + "#Local")
+	link := "vless://" + id + "@" + addr + "?security=tls&sni=fixture.vpn013.test&type=tcp&pcs=" + pin + "#Local"
+	if kind == "hysteria" {
+		link = "hy2://" + id + "@" + addr + "?sni=fixture.vpn013.test&pinSHA256=" + pin + "#Local"
+	}
+	if dir := os.Getenv("VPN013_AUTO_FIXTURE_DIR"); dir != "" {
+		if kind != "vless" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("GITHUB_REPOSITORY") != "2njz45z86r-commits/vpn013-wg-ios" {
+			t.Fatal("unexpected fixture scope")
+		}
+		item, err := Save(link)
+		if err != nil {
+			t.Fatal("fixture import failed")
+		}
+		defer Delete(item.ID)
+		marker, _ := json.Marshal(map[string]string{"destination": net.JoinHostPort("198.18.47.97", fmt.Sprint(port)), "nonce": nonce})
+		if err = os.WriteFile(filepath.Join(dir, "vless-ready.json"), marker, 0600); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(4 * time.Minute)
+		for time.Now().Before(deadline) {
+			if _, e := os.Stat(filepath.Join(dir, "drop-vless")); e == nil {
+				return
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+		t.Fatal("deadline waiting to drop the confirmed working test peer")
+	}
+	prof, e := Parse(link)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -189,5 +229,5 @@ func TestDisposableWindowsTunnel(t *testing.T) {
 	if e != nil || strings.TrimSpace(string(out)) != "0" {
 		t.Fatal("VLESS routes remain")
 	}
-	t.Log("verified authenticated TLS/VLESS TCP and UDP payloads, stopped adapter routes")
+	t.Logf("verified authenticated %s TCP and UDP over Windows TUN, stopped adapter routes", kind)
 }

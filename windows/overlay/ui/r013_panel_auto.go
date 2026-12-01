@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: MIT
+package ui
+
+import (
+	"context"
+	"sort"
+	"time"
+
+	"github.com/amnezia-vpn/amneziawg-windows-client/manager"
+	"github.com/amnezia-vpn/amneziawg-windows-client/r013vless"
+)
+
+type panelRoute struct {
+	id     string
+	native bool
+}
+
+func (r panelRoute) key() string {
+	if r.native {
+		return "wg:" + r.id
+	}
+	return "proxy:" + r.id
+}
+
+func (p *vlessPage) disposeAuto() {
+	p.disposed = true
+	setConnectionIntent(false)
+	if p.watchStop != nil {
+		close(p.watchStop)
+		p.watchStop = nil
+	}
+}
+
+func (p *vlessPage) watchAuto(w *ManageTunnelsWindow) {
+	p.watchStop = make(chan struct{})
+	stop := p.watchStop
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				w.Synchronize(func() { p.pollAuto(w) })
+			}
+		}
+	}()
+}
+
+func nativeRoutes() (active string, stopped []panelRoute, ok bool) {
+	all, e := manager.IPCClientTunnels()
+	if e != nil {
+		return "", nil, false
+	}
+	for _, t := range all {
+		state, e := t.State()
+		if e != nil {
+			return "", nil, false
+		}
+		switch state {
+		case manager.TunnelStarted:
+			if active != "" {
+				return "", nil, false
+			}
+			active = t.Name
+		case manager.TunnelStopped:
+			stopped = append(stopped, panelRoute{t.Name, true})
+		default:
+			return "", nil, false
+		}
+	}
+	sort.SliceStable(stopped, func(i, j int) bool { return stopped[i].id < stopped[j].id })
+	return active, stopped, true
+}
+
+func (p *vlessPage) alternative(current panelRoute, native []panelRoute) (panelRoute, bool) {
+	var proxy []panelRoute
+	for _, row := range p.rows {
+		if current.id == row.ID || p.tried["proxy:"+row.ID] {
+			continue
+		}
+		profile, e := r013vless.Load(row.ID)
+		if e == nil && !profile.PlainTransport() && (profile.Outbound != nil || len(profile.Members) > 0) {
+			proxy = append(proxy, panelRoute{row.ID, false})
+		}
+	}
+	// Try the other engine first. Each saved candidate gets one turn per cycle.
+	candidates := append(native, proxy...)
+	if current.native {
+		candidates = append(proxy, native...)
+	}
+	for _, r := range candidates {
+		if r.key() != current.key() && !p.tried[r.key()] {
+			return r, true
+		}
+	}
+	return panelRoute{}, false
+}
+
+func (p *vlessPage) pollAuto(w *ManageTunnelsWindow) {
+	if p.disposed || !IsAdmin || !p.auto.Checked() || p.starting || p.switching || p.probing || time.Now().Before(p.nextProbe) {
+		return
+	}
+	gen := manualVPNChange.Load()
+	source := manualVPNChange.scope(gen)
+	if gen&1 == 0 || source == nil {
+		return
+	}
+	if p.generation != gen {
+		p.generation = gen
+		p.observe = ""
+		p.tried = nil
+		p.failures = 0
+	}
+	p.nextProbe = time.Now().Add(20 * time.Second)
+	session, id := p.session, p.active
+	p.probing = true
+	go func() {
+		current := panelRoute{id, false}
+		wg, native, ok := nativeRoutes()
+		if wg != "" {
+			current = panelRoute{wg, true}
+			if session != nil {
+				ok = false
+			}
+		}
+		adapter := r013vless.Adapter
+		if current.native {
+			adapter = current.id
+		}
+		healthy := false
+		if ok && current.id != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 11*time.Second)
+			healthy = r013vless.TrafficHealthy(ctx, adapter)
+			cancel()
+		}
+		if !healthy && ok {
+			allowed := native[:0]
+			for _, r := range native {
+				t := manager.Tunnel{Name: r.id}
+				if eligibleNativeBackup(&t, source) {
+					allowed = append(allowed, r)
+				}
+			}
+			native = allowed
+		}
+		w.Synchronize(func() {
+			p.probing = false
+			if p.disposed || !p.auto.Checked() || !ok || manualVPNChange.Load() != gen || p.session != session || p.active != id {
+				return
+			}
+			if current.id == "" {
+				// An explicit ON intent survives a failed adapter launch and an exhausted cycle.
+			} else if healthy {
+				if p.tried != nil || p.failures != 0 {
+					p.state.SetText("Авто · передача данных подтверждена")
+				}
+				p.tried = nil
+				p.observe = current.key()
+				p.failures = 0
+				return
+			} else {
+				if p.observe != current.key() {
+					p.observe = current.key()
+					p.failures = 0
+				}
+				p.failures++
+				if p.failures < 2 {
+					return
+				}
+			}
+			if p.tried == nil {
+				p.tried = make(map[string]bool)
+			}
+			p.tried[current.key()] = true
+			next, found := p.alternative(current, native)
+			if !found {
+				p.state.SetText("Авто · доступные профили проверены. Следующая проверка через 3 минуты.")
+				p.tried = make(map[string]bool)
+				if current.id == "" {
+					p.toggle.SetText("Остановить автопоиск")
+				}
+				p.failures = 0
+				p.nextProbe = time.Now().Add(3 * time.Minute)
+				return
+			}
+			p.tried[next.key()] = true
+			p.changeRoute(w, gen, current, next, session)
+		})
+	}()
+}
+
+func (p *vlessPage) changeRoute(w *ManageTunnelsWindow, gen uint64, current, next panelRoute, session *r013vless.Session) {
+	p.switching = true
+	p.state.SetText("Авто · проверка резервного подключения…")
+	p.toggle.SetText("Отменить автопереход")
+	p.toggle.SetEnabled(true)
+	p.nextProbe = time.Now().Add(15 * time.Second)
+	go func() {
+		stopOK := manualVPNChange.Load() == gen
+		if stopOK && current.native {
+			t := manager.Tunnel{Name: current.id}
+			st, e := t.State()
+			stopOK = e == nil && st == manager.TunnelStarted && t.Stop() == nil
+		} else if stopOK && session != nil {
+			session.Stop()
+			select {
+			case <-session.Done:
+			case <-time.After(8 * time.Second):
+				stopOK = false
+			}
+		}
+		deadline := time.Now().Add(8 * time.Second)
+		ready := false
+		for stopOK && manualVPNChange.Load() == gen && time.Now().Before(deadline) {
+			s, e := manager.IPCClientGlobalState()
+			if e != nil {
+				break
+			}
+			if s == manager.TunnelStopped {
+				ready = true
+				break
+			}
+			if s == manager.TunnelStarting {
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+		w.Synchronize(func() {
+			p.switching = false
+			if p.disposed {
+				return
+			}
+			if session != nil && p.session == session {
+				select {
+				case <-session.Done:
+					p.session = nil
+					p.active = ""
+				default:
+				}
+			}
+			if p.session == nil {
+				p.toggle.SetText("Подключить")
+			}
+			if !ready || p.session != nil || !p.auto.Checked() || manualVPNChange.Load() != gen {
+				return
+			}
+			p.observe = ""
+			p.failures = 0
+			if next.native {
+				t := manager.Tunnel{Name: next.id}
+				if !eligibleNativeBackup(&t, manualVPNChange.scope(gen)) {
+					p.state.SetText("Авто · профиль не подходит для общего подключения")
+					return
+				}
+				scope := manualVPNChange.scope(gen)
+				if scope == nil {
+					return
+				}
+				if st, e := t.State(); e == nil && st == manager.TunnelStopped && manualVPNChange.Load() == gen && startNativeBackup(&t, scope) == nil {
+					if newer := manualVPNChange.Load(); newer != gen && newer&1 == 0 {
+						_ = t.Stop()
+						return
+					}
+					p.autoNative = t.Name
+					p.autoNativeScope = scope
+					p.toggle.SetText("Отключить")
+					p.state.SetText("Авто · проверяю трафик через " + t.Name)
+				} else {
+					p.state.SetText("Авто · резервный профиль не запустился")
+				}
+				return
+			}
+			for _, row := range p.rows {
+				if row.ID != next.id {
+					continue
+				}
+				profile, e := r013vless.Load(row.ID)
+				if e != nil {
+					return
+				}
+				scope := manualVPNChange.scope(gen)
+				if scope == nil {
+					return
+				}
+				if scope.Regional {
+					routes, e := scope.Routes()
+					if e != nil {
+						return
+					}
+					profile.RuntimeRoutes = routes
+					profile.RuntimeDNS = append([]string(nil), scope.DNS...)
+				}
+				p.startProxy(w, row, profile)
+				return
+			}
+		})
+	}()
+}

@@ -10,7 +10,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/xtls/xray-core/core"
 	_ "github.com/xtls/xray-core/main/distro/all"
 	"golang.org/x/sys/windows"
 )
@@ -27,7 +26,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	input := bufio.NewReaderSize(os.Stdin, 65536)
+	input := bufio.NewReaderSize(os.Stdin, 1<<20)
 	data, err := input.ReadSlice('\n')
 	if err != nil || len(data) < 3 {
 		return fmt.Errorf("invalid input")
@@ -37,7 +36,7 @@ func run() error {
 	clear(data)
 	stopped := make(chan struct{})
 	go func() { _, _ = io.Copy(io.Discard, input); close(stopped) }()
-	instance, err := core.StartInstance("json", owned)
+	instance, err := r013StartPanelJSON(owned)
 	clear(owned)
 	if err != nil {
 		return err

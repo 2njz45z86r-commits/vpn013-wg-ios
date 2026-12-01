@@ -15,11 +15,16 @@ import (
 )
 
 type Profile struct {
-	Name     string
-	Outbound map[string]any
+	Name          string
+	Outbound      map[string]any
+	Members       []map[string]any
+	NativeConfig  string
+	RuntimeRoutes []string
+	RuntimeDNS    []string
+	TelegramURL   string
 }
 
-var invalid = errors.New("Некорректный или неподдерживаемый VLESS-ключ.")
+var invalid = errors.New("Некорректная или неподдерживаемая ссылка подключения.")
 var uuidPattern = regexp.MustCompile("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$")
 
 func validHost(h string) bool {
@@ -44,8 +49,21 @@ func validHost(h string) bool {
 func Parse(raw string) (Profile, error) {
 	var p Profile
 	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "{") {
+		if len(raw) > maxStoredProfile {
+			return p, invalid
+		}
+		rows, e := parseRoster(raw)
+		if e != nil || len(rows) != 1 {
+			return p, invalid
+		}
+		return rows[0].Profile, nil
+	}
 	if len(raw) == 0 || len(raw) > 16384 {
 		return p, invalid
+	}
+	if profile, handled, err := parsePanelLink(raw); handled {
+		return profile, err
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "vless" || u.User == nil || !uuidPattern.MatchString(u.User.Username()) || !validHost(u.Hostname()) || u.Path != "" && u.Path != "/" {
@@ -67,7 +85,7 @@ func Parse(raw string) (Profile, error) {
 			return p, invalid
 		}
 		switch k {
-		case "type", "security", "encryption", "sni", "fp", "pbk", "sid", "spx", "flow", "alpn", "host", "path", "serviceName", "authority", "mode", "headerType", "allowInsecure", "insecure", "extra", "packetEncoding", "pcs":
+		case "type", "security", "encryption", "sni", "fp", "pbk", "sid", "spx", "flow", "alpn", "host", "path", "serviceName", "authority", "mode", "headerType", "allowInsecure", "insecure", "extra", "packetEncoding", "pcs", "vcn", "ech", "pqv", "x_padding_bytes", "mtu", "tti":
 		default:
 			return p, invalid
 		}
@@ -77,10 +95,14 @@ func Parse(raw string) (Profile, error) {
 			return p, invalid
 		}
 	}
-	if v := q.Get("encryption"); v != "" && v != "none" {
+	encryption := q.Get("encryption")
+	if encryption == "" {
+		encryption = "none"
+	}
+	if encryption != "none" && (!strings.HasPrefix(encryption, "mlkem768x25519plus.") || strings.ContainsAny(encryption, "/\\: ")) {
 		return p, invalid
 	}
-	if v := q.Get("headerType"); v != "" && v != "none" {
+	if v := q.Get("headerType"); v != "" && v != "none" && v != "http" {
 		return p, invalid
 	}
 	transport := q.Get("type")
@@ -93,6 +115,39 @@ func Parse(raw string) (Profile, error) {
 	stream := map[string]any{"network": transport}
 	switch transport {
 	case "tcp":
+		if q.Get("headerType") == "http" {
+			paths := strings.Split(q.Get("path"), ",")
+			for i, path := range paths {
+				if path == "" {
+					paths[i] = "/"
+				} else if !strings.HasPrefix(path, "/") {
+					return p, invalid
+				}
+			}
+			request := object{"path": paths}
+			if h := q.Get("host"); h != "" {
+				hosts := strings.Split(h, ",")
+				for _, host := range hosts {
+					if !validHost(host) {
+						return p, invalid
+					}
+				}
+				request["headers"] = object{"Host": hosts}
+			}
+			stream["tcpSettings"] = object{"header": object{"type": "http", "request": request}}
+		}
+	case "kcp":
+		settings := object{}
+		for _, param := range []string{"mtu", "tti"} {
+			if val := q.Get(param); val != "" {
+				n, e := strconv.Atoi(val)
+				if e != nil || (param == "mtu" && (n < 576 || n > 1460)) || (param == "tti" && (n < 10 || n > 100)) {
+					return p, invalid
+				}
+				settings[param] = n
+			}
+		}
+		stream["kcpSettings"] = settings
 	case "ws", "httpupgrade", "xhttp":
 		settings := map[string]any{}
 		if h := q.Get("host"); h != "" {
@@ -115,39 +170,18 @@ func Parse(raw string) (Profile, error) {
 					return p, invalid
 				}
 			}
-			if extra := q.Get("extra"); extra != "" {
-				// Permit scalar tuning options only. An imported link cannot supply another outbound or access local files.
-				var opts map[string]json.RawMessage
-				if json.Unmarshal([]byte(extra), &opts) != nil || opts == nil {
+			if padding := q.Get("x_padding_bytes"); padding != "" {
+				if !rangeValue(padding, 1<<20) {
 					return p, invalid
 				}
-				for key, v := range opts {
-					switch key {
-					case "noGRPCHeader", "noSSEHeader":
-						var flag bool
-						if string(v) == "null" || json.Unmarshal(v, &flag) != nil {
-							return p, invalid
-						}
-					case "xPaddingBytes", "scMaxEachPostBytes", "scMinPostsIntervalMs":
-						var x any
-						if json.Unmarshal(v, &x) != nil {
-							return p, invalid
-						}
-						switch val := x.(type) {
-						case string:
-							if len(val) > 32 {
-								return p, invalid
-							}
-						case float64:
-							if val < 0 || val > 10000000 {
-								return p, invalid
-							}
-						default:
-							return p, invalid
-						}
-					default:
-						return p, invalid
-					}
+				settings["xPaddingBytes"] = padding
+			}
+			if extra := q.Get("extra"); extra != "" {
+				var opts object
+				dec := json.NewDecoder(strings.NewReader(extra))
+				dec.UseNumber()
+				if !json.Valid([]byte(extra)) || dec.Decode(&opts) != nil || !checkedXHTTP(opts, 0) {
+					return p, invalid
 				}
 				settings["extra"] = opts
 			}
@@ -193,6 +227,30 @@ func Parse(raw string) (Profile, error) {
 		}
 		opts["pinnedPeerCertSha256"] = pins
 	}
+	if v := q.Get("vcn"); v != "" {
+		if security != "tls" || !validHost(v) {
+			return p, invalid
+		}
+		opts["verifyPeerCertByName"] = v
+	}
+	if v := q.Get("ech"); v != "" {
+		if security != "tls" {
+			return p, invalid
+		}
+		if _, e := base64.StdEncoding.Strict().DecodeString(v); e != nil {
+			return p, invalid
+		}
+		opts["echConfigList"] = v
+	}
+	if v := q.Get("pqv"); v != "" {
+		if security != "reality" {
+			return p, invalid
+		}
+		if _, e := base64.RawURLEncoding.Strict().DecodeString(v); e != nil {
+			return p, invalid
+		}
+		opts["mldsa65Verify"] = v
+	}
 	if security == "reality" {
 		pk, err := base64.RawURLEncoding.DecodeString(q.Get("pbk"))
 		if err != nil || len(pk) != 32 {
@@ -216,9 +274,9 @@ func Parse(raw string) (Profile, error) {
 	if security != "none" {
 		stream[security+"Settings"] = opts
 	}
-	user := map[string]any{"id": u.User.Username(), "encryption": "none"}
+	user := map[string]any{"id": u.User.Username(), "encryption": encryption}
 	if flow := q.Get("flow"); flow != "" {
-		if flow != "xtls-rprx-vision" || transport != "tcp" {
+		if flow != "xtls-rprx-vision" || transport != "tcp" && !(transport == "xhttp" && encryption != "none") {
 			return p, invalid
 		}
 		user["flow"] = flow
@@ -244,8 +302,28 @@ func Parse(raw string) (Profile, error) {
 const Adapter = "VPN013-VLESS"
 
 func Config(p Profile) ([]byte, error) {
+	if p.Outbound == nil && len(p.Members) == 0 {
+		return nil, invalid
+	}
 	settings := map[string]any{"name": Adapter, "mtu": 1500, "gateway": []string{"10.252.137.1/30", "fd8a:77d4:13::1/126"},
 		"dns": []string{"1.1.1.1", "2606:4700:4700::1111"}, "autoSystemRoutingTable": []string{"0.0.0.0/0", "::/0"},
 		"autoOutboundsInterface": "auto", "autoSystemWfpBlockLeak": []string{"dns", "misconfigtun"}}
-	return json.Marshal(map[string]any{"log": map[string]string{"loglevel": "none"}, "inbounds": []any{map[string]any{"tag": "vpn", "protocol": "tun", "settings": settings}}, "outbounds": []any{p.Outbound}})
+	if p.RuntimeRoutes != nil {
+		if len(p.RuntimeRoutes) == 0 || len(p.RuntimeDNS) == 0 {
+			return nil, invalid
+		}
+		settings["autoSystemRoutingTable"] = p.RuntimeRoutes
+		settings["dns"] = p.RuntimeDNS
+	}
+	doc := object{"log": object{"loglevel": "none"}, "inbounds": []object{{"tag": "vpn", "protocol": "tun", "settings": settings}}, "outbounds": []object{p.Outbound}}
+	if len(p.Members) > 0 {
+		doc["outbounds"] = p.Members
+		doc["routing"] = object{"balancers": []object{{"tag": "auto", "selector": []string{"member-"}, "strategy": object{"type": "leastPing"}, "fallbackTag": "member-0"}}, "rules": []object{{"type": "field", "network": "tcp,udp", "balancerTag": "auto"}}}
+		doc["observatory"] = object{"subjectSelector": []string{"member-"}, "probeURL": "https://www.gstatic.com/generate_204", "probeInterval": "60s", "enableConcurrency": true}
+	}
+	body, err := json.Marshal(doc)
+	if err == nil && len(body) >= (1<<20) {
+		return nil, errors.New("Профиль и маршруты превышают допустимый размер запуска.")
+	}
+	return body, err
 }

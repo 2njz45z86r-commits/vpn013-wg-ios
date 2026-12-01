@@ -171,10 +171,10 @@ jobs:
       - name: Require static and complete SDK ICE verification before installation
         working-directory: vpn013-wg-windows
         run: |
-          ./scripts/validate-native-msi.ps1 -MsiPath 'installer/dist/VPN013WG-1.5.7-amd64.msi'
-          $ice=Get-Content -LiteralPath 'installer/dist/VPN013WG-1.5.7-amd64.msi.ice-validation.json' -Raw | ConvertFrom-Json
+          ./scripts/validate-native-msi.ps1 -MsiPath 'installer/dist/VPN013WG-1.5.8-amd64.msi'
+          $ice=Get-Content -LiteralPath 'installer/dist/VPN013WG-1.5.8-amd64.msi.ice-validation.json' -Raw | ConvertFrom-Json
           if ($ice.exitCode -ne 0 -or !$ice.noErrorOrWarning -or !$ice.iceMessagesPresent) {throw 'Exact MSI lacks complete SDK ICE acceptance'}
-          Copy-Item -LiteralPath 'installer/dist/VPN013WG-1.5.7-amd64.msi.ice-validation.json' -Destination (Join-Path $env:RUNNER_TEMP 'r013-msi-ice-validation.json')
+          Copy-Item -LiteralPath 'installer/dist/VPN013WG-1.5.8-amd64.msi.ice-validation.json' -Destination (Join-Path $env:RUNNER_TEMP 'r013-msi-ice-validation.json')
       - name: Test install, native AWG traffic, repair and uninstall
         working-directory: vpn013-wg-windows
         run: |

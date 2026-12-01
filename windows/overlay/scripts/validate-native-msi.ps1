@@ -6,13 +6,13 @@ if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted
     throw 'MSI ICE validation is restricted to the authorized disposable GitHub-hosted Windows runner'
 }
 $msi=(Resolve-Path -LiteralPath $MsiPath).Path
-if([IO.Path]::GetFileName($msi) -ne 'VPN013WG-1.5.7-amd64.msi') {throw 'Unexpected MSI filename for ICE validation'}
+if([IO.Path]::GetFileName($msi) -ne 'VPN013WG-1.5.8-amd64.msi') {throw 'Unexpected MSI filename for ICE validation'}
 $staticPath="$msi.static-verification.json"
 if(!(Test-Path -LiteralPath $staticPath -PathType Leaf)) {throw 'Static MSI verification is missing'}
 $static=Get-Content -LiteralPath $staticPath -Raw | ConvertFrom-Json
 $msiHash=(Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
-if($static.msiSHA256 -ne $msiHash -or !$static.staticTablesPreserved -or !$static.productAndPackageCodesUnique -or !$static.cabStreamVerified -or !$static.customActionsStreamVerified -or !$static.allPayloadBytesVerified -or $static.upgradeVersion -ne '1.5.7') {
-    throw 'Static MSI verification does not match the exact 1.5.7 artifact'
+if($static.msiSHA256 -ne $msiHash -or !$static.staticTablesPreserved -or !$static.productAndPackageCodesUnique -or !$static.cabStreamVerified -or !$static.customActionsStreamVerified -or !$static.allPayloadBytesVerified -or $static.upgradeVersion -ne '1.5.8') {
+    throw 'Static MSI verification does not match the exact 1.5.8 artifact'
 }
 
 # Microsoft Msival2 syntax: Msival2 {database} {CUB file} [-l {new logfile}].

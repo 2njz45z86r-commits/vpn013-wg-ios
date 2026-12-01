@@ -1,7 +1,7 @@
-name: VLESS Windows tunnel
+name: Windows panel protocols and tunnel
 on:
   push:
-    branches: [feat/windows-vless-tunnel]
+    branches: [feat/windows-vless-tunnel, feat/panel-formats-windows]
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,5 +51,7 @@ jobs:
         run: |
           $env:VPN013_TEST_PEER=Join-Path $env:RUNNER_TEMP 'vpn013-vless/peer/xray.exe'
           $dir=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'VPN013 WG'
-          & "$dir/vless-tests.exe" '-test.v' '-test.timeout=150s'
+          $env:VPN013_PANEL_TEST_CORE=$env:VPN013_TEST_PEER
+          $env:VPN013_PANEL_ROSTER_FIXTURE=Join-Path $env:GITHUB_WORKSPACE 'windows/testdata/incy-three-auto.synthetic.json'
+          & "$dir/vless-tests.exe" '-test.v' '-test.timeout=5m'
           if ($LASTEXITCODE -ne 0){throw 'VLESS verification failed'}
