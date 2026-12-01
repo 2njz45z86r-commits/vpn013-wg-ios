@@ -1,181 +1,180 @@
 {
   "schema_version": 1,
-  "reviewed_at": "2026-11-07T23:56:44.409208+00:00",
-  "source_sha256": "7753ddbc6d68932b88abfa636e4490f34d42894d15db8b4c7be085179d88e2c0",
-  "source_commit_reviewed": "31c2c3f5d7cdff172efabc914442b4a1bb3a7159",
+  "reviewed_at": "2026-12-01T19:48:59.535579+00:00",
+  "source_sha256": "9f0f72ecbb2157f28e0565e7f894b99864bd9e8b6d7fefbc7dc01fcb5d6ed9f2",
+  "source_commit_reviewed": "a2822b15dc5d14a4c2608f3c6eb26db4235c0544",
   "scope_complete": true,
-  "private_report_ref": "private:infra/security-reviews/VPN013-Android-178-20261107.md",
-  "baseline_only": false,
+  "private_report_ref": "private:VPN013-Android-1712-panel-20261201",
   "checks": [
     {
       "id": "1.1",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#1.1"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#1.1"
     },
     {
       "id": "1.2",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#1.2"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#1.2"
     },
     {
       "id": "1.3",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#1.3"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#1.3"
     },
     {
       "id": "1.4",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#1.4"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#1.4"
     },
     {
       "id": "2.1",
       "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#2.1"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#2.1"
     },
     {
       "id": "2.2",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#2.2"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#2.2"
     },
     {
       "id": "2.3",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#2.3"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#2.3"
     },
     {
       "id": "2.4",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#2.4"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#2.4"
     },
     {
       "id": "2.5",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#2.5"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#2.5"
     },
     {
       "id": "3.1",
-      "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#3.1"
+      "status": "pass",
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#3.1"
     },
     {
       "id": "3.2",
       "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#3.2"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#3.2"
     },
     {
       "id": "3.3",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#3.3"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#3.3"
     },
     {
       "id": "3.4",
       "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#3.4"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#3.4"
     },
     {
       "id": "4.1",
       "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#4.1"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#4.1"
     },
     {
       "id": "4.2",
       "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#4.2"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#4.2"
     },
     {
       "id": "4.3",
       "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#4.3"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#4.3"
     },
     {
       "id": "4.4",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#4.4"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#4.4"
     },
     {
       "id": "4.5",
-      "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#4.5"
+      "status": "not_applicable",
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#4.5"
     },
     {
       "id": "4.6",
       "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#4.6"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#4.6"
     },
     {
       "id": "4.7",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#4.7"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#4.7"
     },
     {
       "id": "4.8",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#4.8"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#4.8"
     },
     {
       "id": "4.9",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#4.9"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#4.9"
     },
     {
       "id": "4.10",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#4.10"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#4.10"
     },
     {
       "id": "4.11",
       "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#4.11"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#4.11"
     },
     {
       "id": "5.1",
       "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#5.1"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#5.1"
     },
     {
       "id": "5.2",
       "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#5.2"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#5.2"
     },
     {
       "id": "5.3",
       "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#5.3"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#5.3"
     },
     {
       "id": "6.1",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#6.1"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#6.1"
     },
     {
       "id": "6.2",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#6.2"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#6.2"
     },
     {
       "id": "6.3",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#6.3"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#6.3"
     },
     {
       "id": "6.4",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#6.4"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#6.4"
     },
     {
       "id": "6.5",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#6.5"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#6.5"
     },
     {
       "id": "6.6",
-      "status": "not_applicable",
-      "evidence_ref": "private:VPN013-Android-178-20261107#6.6"
+      "status": "pass",
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#6.6"
     },
     {
       "id": "6.7",
       "status": "pass",
-      "evidence_ref": "private:VPN013-Android-178-20261107#6.7"
+      "evidence_ref": "private:VPN013-Android-1712-panel-20261201#6.7"
     }
   ]
 }
