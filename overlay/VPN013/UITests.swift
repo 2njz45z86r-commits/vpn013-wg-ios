@@ -1263,6 +1263,7 @@ final class AutoTunnelUITests:XCTestCase {
         XCTAssertTrue(app.tables.cells.staticTexts["Country 0"].exists)
         app.navigationBars.buttons["Удалить (2)"].tap()
         app.alerts.buttons["Удалить"].tap()
+        XCTAssertTrue(app.buttons["vpn013.profiles.select"].waitForExistence(timeout: 12))
         XCTAssertTrue(app.tables.cells.staticTexts["Country 1"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.tables.cells.staticTexts["Country 0"].exists)
         XCTAssertFalse(app.tables.cells.staticTexts["Country 2"].exists)
