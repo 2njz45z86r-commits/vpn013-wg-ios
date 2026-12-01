@@ -1,11 +1,34 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+#if canImport(CoreFoundation)
 import CoreFoundation
+#endif
+
+private func isBoolean(_ value: NSNumber) -> Bool {
+#if canImport(CoreFoundation)
+    return CFGetTypeID(value) == CFBooleanGetTypeID()
+#else
+    return value === NSNumber(value: true) || value === NSNumber(value: false)
+#endif
+}
 #if canImport(Darwin)
 import Darwin
+#elseif os(Windows)
+import WinSDK
+typealias UUID = Foundation.UUID
 #else
 import Glibc
 #endif
+
+private func validIPv6(_ value: String) -> Bool {
+#if os(Windows)
+    var address = IN6_ADDR()
+    return inet_pton(INT32(AF_INET6), value, &address) == 1
+#else
+    var address = in6_addr()
+    return inet_pton(AF_INET6, value, &address) == 1
+#endif
+}
 
 enum VPN013ConnectionKind: String, Codable, CaseIterable {
     case happ, incy, amneziawg, blacktemple
@@ -29,7 +52,7 @@ enum ProxyProfileError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalid: return "Конфигурация повреждена. Проверьте исходную ссылку или файл."
-        case .unsupported: return "Этот формат пока не поддерживается. Нужна ссылка VLESS, совместимая подписка или JSON Xray."
+        case .unsupported: return "Этот формат пока не поддерживается. Нужна совместимая ссылка, подписка или JSON Xray."
         case .tooLarge: return "Подписка слишком велика. Допустимо до 32 МБ исходного текста и 100 разных серверов."
         case .configurationTooLarge: return "Один JSON-профиль превышает 1 МБ. Используйте совместимую VLESS-подписку этого провайдера."
         case .insecureTLS: return "Конфигурация отключает проверку TLS. Импортируйте вариант с действующим сертификатом."
@@ -40,14 +63,46 @@ enum ProxyProfileError: LocalizedError {
 /// Only fields required by a VLESS outbound are retained. Incoming listeners,
 /// log paths, remote geodata, API listeners and arbitrary JSON are never executed.
 struct ProxyProfile: Codable, Equatable {
-    enum Transport: String, Codable { case tcp, ws, grpc, xhttp }
-    enum Security: String, Codable { case tls, reality }
+    enum Transport: String, Codable { case tcp, ws, grpc, xhttp, httpupgrade, hysteria, tuic }
+    enum Security: String, Codable { case tls, reality, none }
+    enum Credentials: Codable, Equatable {
+        case vmess(cipher: String), trojan(password: String), shadowsocks(method: String, password: String)
+    }
+    struct TUIC: Codable, Equatable {
+        var password: String
+        var congestionControl: String
+        var udpRelayMode: String
+    }
+    var tuic: TUIC? = nil
+    var credentials: Credentials? = nil
+    var protocolName: String {
+        if transport == .tuic { return "tuic" }
+        if transport == .hysteria { return "hysteria" }
+        switch credentials { case .vmess?: return "vmess"; case .trojan?: return "trojan"; case .shadowsocks?: return "shadowsocks"; case nil: return "vless" }
+    }
+    var protocolTitle: String {
+        switch protocolName { case "vmess": return "VMess"; case "trojan": return "Trojan"; case "shadowsocks": return "Shadowsocks"; case "hysteria": return "Hysteria 2"; case "tuic": return "TUIC v5"; default: return "VLESS" }
+    }
+    private static let ssMethods = ["aes-128-gcm","aes-256-gcm","chacha20-ietf-poly1305","xchacha20-ietf-poly1305",
+                                    "2022-blake3-aes-128-gcm","2022-blake3-aes-256-gcm","2022-blake3-chacha20-poly1305"]
+    private static let vmessCiphers = ["auto","aes-128-gcm","chacha20-poly1305"]
     var id: UUID
     var source: VPN013ConnectionKind
     var name: String
     var host: String
     var port: UInt16
-    var userID: UUID
+    var userID: UUID?
+    var hysteriaAuth: String? = nil
+    struct HysteriaOptions: Codable, Equatable {
+        var pins: [String] = []
+        var verifyNames: [String] = []
+        var ech: String? = nil
+        var maskPassword: String? = nil
+        var hopPorts: String? = nil
+        var minimumPacket: Int? = nil
+        var maximumPacket: Int? = nil
+    }
+    var hysteriaOptions: HysteriaOptions? = nil
     var transport: Transport
     var security: Security
     var serverName: String
@@ -67,6 +122,23 @@ struct ProxyProfile: Codable, Equatable {
     // Canonical allow-listed transport fields only; never a raw executable config.
     var xhttpOptions: Data? = nil
 
+    // The panel publishes one row per group. Only the group's own selected
+    // outbounds may take part in its transport selection.
+    var panelAlternatives: [ProxyProfile]? = nil
+    static let placeholderID = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
+
+    var panelCandidates: [ProxyProfile] {
+        var primary = self
+        primary.panelAlternatives = nil
+        return [primary] + (panelAlternatives ?? []).enumerated().map { index, saved in
+            var candidate = saved
+            var bytes = id.uuid
+            bytes.15 ^= UInt8(truncatingIfNeeded: index + 1)
+            candidate.id = UUID(uuid: bytes)
+            return candidate
+        }
+    }
+
     var endpoint: String { host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)" }
 
     func validate() throws {
@@ -75,8 +147,7 @@ struct ProxyProfile: Codable, Equatable {
         }
         func validHost(_ value: String) -> Bool {
             if value.contains(":") {
-                var address = in6_addr()
-                return inet_pton(AF_INET6, value, &address) == 1
+                return validIPv6(value)
             }
             let labels = value.split(separator: ".", omittingEmptySubsequences: false)
             return !labels.isEmpty && labels.allSatisfy { label in
@@ -98,8 +169,70 @@ struct ProxyProfile: Codable, Equatable {
               clean(grpcAuthority ?? "", maximum: 253), clean(realitySpiderX ?? "", maximum: 2048),
               clean(realityVerify ?? "", maximum: 4096),
               security != .reality || transport != .ws,
-              alpn.count <= 4, alpn.allSatisfy({ ["h2", "http/1.1", "h3"].contains($0) })
+              alpn.count <= 8, alpn.allSatisfy({ value in
+                  if transport != .tuic { return ["h2", "http/1.1", "h3"].contains(value) }
+                  return !value.isEmpty && value.utf8.count <= 255 && value.utf8.allSatisfy { (33...126).contains($0) }
+              })
         else { throw ProxyProfileError.invalid }
+        guard (transport == .tuic) == (tuic != nil) else { throw ProxyProfileError.invalid }
+        if let options = tuic {
+            guard security == .tls, credentials == nil, hysteriaAuth == nil, userID != nil, flow.isEmpty,
+                  xhttpOptions == nil, !options.password.isEmpty, clean(options.password, maximum: 4096),
+                  ["bbr", "cubic", "new_reno"].contains(options.congestionControl),
+                  ["native", "quic"].contains(options.udpRelayMode), !alpn.isEmpty, userID != Self.placeholderID else { throw ProxyProfileError.invalid }
+        } else if transport == .hysteria {
+            guard security == .tls, userID == nil, credentials == nil, let password = hysteriaAuth, !password.isEmpty,
+                  clean(password, maximum: 4096), alpn == ["h3"], xhttpOptions == nil,
+                  flow.isEmpty else { throw ProxyProfileError.invalid }
+        } else {
+            guard hysteriaAuth == nil else { throw ProxyProfileError.invalid }
+            switch credentials {
+            case .vmess(let cipher)?:
+                guard userID != nil, flow.isEmpty, Self.vmessCiphers.contains(cipher) else { throw ProxyProfileError.invalid }
+            case .trojan(let password)?:
+                guard userID == nil, flow.isEmpty, !password.isEmpty, clean(password, maximum: 4096), security != .none else { throw ProxyProfileError.invalid }
+            case .shadowsocks(let method, let password)?:
+                guard userID == nil, flow.isEmpty, Self.ssMethods.contains(method), !password.isEmpty,
+                      clean(password, maximum: 4096) else { throw ProxyProfileError.invalid }
+                if method.hasPrefix("2022-") {
+                    let keys = password.split(separator: ":", omittingEmptySubsequences: false)
+                    let length = method == "2022-blake3-aes-128-gcm" ? 16 : 32
+                    guard (1...8).contains(keys.count), keys.allSatisfy({ Data(base64Encoded: String($0))?.count == length }) else { throw ProxyProfileError.invalid }
+                }
+            case nil: guard userID != nil, security != .none else { throw ProxyProfileError.unsupported }
+            }
+        }
+        if let members = panelAlternatives {
+            guard members.count < 50 else { throw ProxyProfileError.tooLarge }
+            for member in members {
+                guard member.panelAlternatives == nil, member.source == source,
+                      member.protocolName == protocolName else { throw ProxyProfileError.invalid }
+                try member.validate()
+            }
+        }
+        if let options = hysteriaOptions {
+            guard transport == .hysteria, options.pins.count <= 8, options.pins.allSatisfy({
+                $0.utf8.count == 64 && $0.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+            }), options.verifyNames.count <= 8, options.verifyNames.allSatisfy({ $0.utf8.count <= 253 && validHost($0) }) else { throw ProxyProfileError.invalid }
+            if let ech = options.ech {
+                guard !ech.isEmpty, ech.utf8.count <= 8192, Data(base64Encoded:ech) != nil else { throw ProxyProfileError.invalid }
+            }
+            if let ports = options.hopPorts {
+                let segments = ports.components(separatedBy:",")
+                guard !segments.isEmpty, segments.count <= 64, ports.utf8.count <= 512,
+                      segments.allSatisfy({ part in
+                          let limits = part.components(separatedBy:"-")
+                          guard (1...2).contains(limits.count),
+                                let low = limits.first.flatMap(UInt16.init), let high = limits.last.flatMap(UInt16.init) else { return false }
+                          return low > 0 && high >= low
+                      }) else { throw ProxyProfileError.invalid }
+            }
+            if let password = options.maskPassword { guard !password.isEmpty, clean(password,maximum:1024) else { throw ProxyProfileError.invalid } }
+            if options.minimumPacket != nil || options.maximumPacket != nil {
+                guard options.maskPassword != nil, let low = options.minimumPacket, let high = options.maximumPacket,
+                      low > 0, high >= low, high <= 2048 else { throw ProxyProfileError.invalid }
+            }
+        }
         if let options = xhttpOptions {
             guard transport == .xhttp, options.count <= 16_384,
                   let object = try JSONSerialization.jsonObject(with: options) as? [String: Any] else { throw ProxyProfileError.invalid }
@@ -113,11 +246,202 @@ struct ProxyProfile: Codable, Equatable {
         }
     }
 
+    private static func hysteria(host: String, port: Int, auth: String, sni: String?, name: String?, source: VPN013ConnectionKind, parameters: [String:String] = [:]) throws -> Self {
+        guard let port = UInt16(exactly: port), port > 0 else { throw ProxyProfileError.invalid }
+        let host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        var value = Self(id: UUID(), source: source, name: name.flatMap { $0.isEmpty ? nil : $0 } ?? host,
+                         host: host, port: port, userID: nil, hysteriaAuth: auth, transport: .hysteria, security: .tls,
+                         serverName: sni ?? host, fingerprint: "", publicKey: "", shortID: "", flow: "",
+                         path: "", httpHost: "", serviceName: "", mode: "", alpn: ["h3"])
+        var options = HysteriaOptions()
+        for pin in parameters["pinSHA256"]?.components(separatedBy:",") ?? [] {
+            let hash = pin.trimmingCharacters(in:.whitespaces)
+            let hex = hash.replacingOccurrences(of:":",with:"").lowercased()
+            if hex.utf8.count == 64, hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) { options.pins.append(hex) }
+            else if let bytes = Data(base64Encoded:hash), bytes.count == 32 { options.pins.append(bytes.map { String(format:"%02x",$0) }.joined()) }
+            else { throw ProxyProfileError.invalid }
+        }
+        options.verifyNames = parameters["vcn"]?.components(separatedBy:",").map { $0.trimmingCharacters(in:.whitespaces) } ?? []
+        options.ech = parameters["ech"]
+        options.hopPorts = parameters["mport"]
+        value.fingerprint = parameters["fp"] ?? ""
+        if let obfs = parameters["obfs"] {
+            guard ["salamander","gecko"].contains(obfs), let mask = parameters["obfs-password"] else { throw ProxyProfileError.unsupported }
+            options.maskPassword = mask
+            if obfs == "gecko" {
+                guard let low = parameters["minPacketSize"].flatMap(Int.init),
+                      let high = parameters["maxPacketSize"].flatMap(Int.init) else { throw ProxyProfileError.invalid }
+                options.minimumPacket = low; options.maximumPacket = high
+            }
+        }
+        guard parameters["obfs-password"] == nil || options.maskPassword != nil,
+              parameters["minPacketSize"] == nil || options.minimumPacket != nil,
+              parameters["maxPacketSize"] == nil || options.maximumPacket != nil else { throw ProxyProfileError.invalid }
+        if options != HysteriaOptions() { value.hysteriaOptions = options }
+        try value.validate()
+        return value
+    }
+
+    private static func fromHysteriaURI(_ text: String, source: VPN013ConnectionKind) throws -> Self {
+        guard text.utf8.count <= 16_384, let uri = URLComponents(string: text), let host = uri.host,
+              let user = uri.user, uri.path.isEmpty || uri.path == "/" else { throw ProxyProfileError.invalid }
+        var q: [String: String] = [:]
+        for item in uri.queryItems ?? [] {
+            guard let v = item.value, q[item.name] == nil else { throw ProxyProfileError.invalid }
+            switch item.name {
+            case "allowInsecure", "insecure": guard ["0", "false"].contains(v.lowercased()) else { throw ProxyProfileError.insecureTLS }
+            case "security": guard v == "tls" else { throw ProxyProfileError.unsupported }
+            case "alpn": guard v == "h3" else { throw ProxyProfileError.unsupported }
+            case "sni","fp","vcn","ech","pinSHA256","obfs","obfs-password","minPacketSize","maxPacketSize","mport": break
+            default: throw ProxyProfileError.unsupported
+            }
+            q[item.name] = v
+        }
+        return try hysteria(host: host, port: uri.port ?? 443, auth: user + (uri.password.map { ":" + $0 } ?? ""),
+                            sni: q["sni"], name: uri.fragment, source: source, parameters:q)
+    }
+
+    private static func fromHysteriaOutbound(_ out: [String: Any], name: String, source: VPN013ConnectionKind) throws -> Self {
+        func integer(_ value: Any?) -> Int? {
+            guard let n = value as? NSNumber, !isBoolean(n), n.doubleValue == Double(n.intValue) else { return nil }
+            return n.intValue
+        }
+        guard Set(out.keys).isSubset(of: ["tag", "protocol", "settings", "streamSettings"]),
+              let cfg = out["settings"] as? [String: Any], Set(cfg.keys) == ["version", "address", "port"],
+              integer(cfg["version"]) == 2, let host = cfg["address"] as? String, let port = integer(cfg["port"]),
+              let stream = out["streamSettings"] as? [String: Any], Set(stream.keys).isSubset(of:["network","security","tlsSettings","hysteriaSettings","finalmask"]),
+              stream["network"] as? String == "hysteria", stream["security"] as? String == "tls",
+              let tls = stream["tlsSettings"] as? [String: Any], Set(tls.keys).isSubset(of: ["serverName","alpn","allowInsecure","pinnedPeerCertSha256","verifyPeerCertByName","echConfigList","fingerprint"]),
+              tls["serverName"] == nil || tls["serverName"] is String,
+              tls["alpn"] == nil || tls["alpn"] as? [String] == ["h3"],
+              let hy = stream["hysteriaSettings"] as? [String: Any], Set(hy.keys) == ["version","auth"],
+              integer(hy["version"]) == 2, let auth = hy["auth"] as? String else { throw ProxyProfileError.unsupported }
+        if let flag = tls["allowInsecure"] {
+            guard let b = flag as? NSNumber, isBoolean(b), !b.boolValue else { throw ProxyProfileError.insecureTLS }
+        }
+        var fields: [String:String] = [:]
+        for (engine,share) in [("pinnedPeerCertSha256","pinSHA256"),("verifyPeerCertByName","vcn"),("echConfigList","ech"),("fingerprint","fp")] {
+            if let value = tls[engine] { guard let text = value as? String else { throw ProxyProfileError.invalid }; fields[share] = text }
+        }
+        if let mask = stream["finalmask"] {
+            guard let object = mask as? [String:Any], Set(object.keys).isSubset(of:["udp","quicParams"]) else { throw ProxyProfileError.unsupported }
+            if let params = object["quicParams"] {
+                guard let quic = params as? [String:Any], Set(quic.keys) == ["udpHop"],
+                      let hop = quic["udpHop"] as? [String:Any], Set(hop.keys) == ["ports"],
+                      let ports = hop["ports"] as? String else { throw ProxyProfileError.unsupported }
+                fields["mport"] = ports
+            }
+            if let value = object["udp"] {
+                guard let rows = value as? [[String:Any]], rows.count <= 2 else { throw ProxyProfileError.unsupported }
+                for row in rows {
+                    guard Set(row.keys) == ["type","settings"], let options = row["settings"] as? [String:Any] else { throw ProxyProfileError.unsupported }
+                    if row["type"] as? String == "udphop" {
+                        guard Set(options.keys) == ["remotePorts"], fields["mport"] == nil, let ports = options["remotePorts"] as? String else { throw ProxyProfileError.unsupported }
+                        fields["mport"] = ports
+                        continue
+                    }
+                    guard row["type"] as? String == "salamander", fields["obfs"] == nil,
+                          Set(options.keys).isSubset(of:["password","packetSize"]),let password = options["password"] as? String else { throw ProxyProfileError.unsupported }
+                    fields["obfs"] = "salamander"; fields["obfs-password"] = password
+                    if let size = options["packetSize"] {
+                        guard let range = size as? String else { throw ProxyProfileError.invalid }
+                        let limits = range.components(separatedBy:"-")
+                        guard (1...2).contains(limits.count) else { throw ProxyProfileError.invalid }
+                        fields["obfs"] = "gecko"; fields["minPacketSize"] = limits.first; fields["maxPacketSize"] = limits.last
+                    }
+                }
+            }
+        }
+        return try hysteria(host:host,port:port,auth:auth,sni:tls["serverName"] as? String,name:name,source:source,parameters:fields)
+    }
+
+    private static func makeTUIC(host: String, port: Int, id: UUID, password: String, name: String, source: VPN013ConnectionKind, sni: String?, alpn: [String], congestion: String, udp: String) throws -> Self {
+        guard let port = UInt16(exactly:port), port > 0 else { throw ProxyProfileError.invalid }
+        let host = host.trimmingCharacters(in:CharacterSet(charactersIn:"[]"))
+        let result = Self(tuic:TUIC(password:password, congestionControl:congestion, udpRelayMode:udp), id:UUID(),
+                          source:source, name:name, host:host, port:port, userID:id, transport:.tuic, security:.tls,
+                          serverName:sni ?? host, fingerprint:"", publicKey:"", shortID:"", flow:"", path:"", httpHost:"",
+                          serviceName:"", mode:"", alpn:alpn)
+        try result.validate()
+        return result
+    }
+
     static func fromURI(_ text: String, source: VPN013ConnectionKind) throws -> Self {
-        guard text.utf8.count <= 16_384, let uri = URLComponents(string: text),
-              uri.scheme?.lowercased() == "vless", let host = uri.host, let rawPort = uri.port,
-              (1...65535).contains(rawPort), let rawID = uri.user, let userID = UUID(uuidString: rawID),
-              uri.password == nil else { throw ProxyProfileError.invalid }
+        if ["hysteria2", "hy2"].contains(text.prefix(while: { $0 != ":" }).lowercased()) {
+            return try fromHysteriaURI(text, source: source)
+        }
+        guard text.utf8.count <= 16_384 else { throw ProxyProfileError.tooLarge }
+        if text.prefix(8).lowercased() == "vmess://" { return try fromVMess(String(text.dropFirst(8)), source: source) }
+        guard let uri = URLComponents(string: text), let scheme = uri.scheme?.lowercased(), let raw = uri.user,
+              uri.path.isEmpty || uri.path == "/" else { throw ProxyProfileError.invalid }
+        let auth: Credentials?
+        let userID: UUID?
+        switch scheme {
+        case "tuic":
+            guard let id = UUID(uuidString:raw), let password = uri.password, let host = uri.host,
+                  let port = uri.port else { throw ProxyProfileError.invalid }
+            var fields: [String:String] = [:]
+            for item in uri.queryItems ?? [] {
+                guard let value = item.value, fields[item.name] == nil,
+                      ["sni", "alpn", "congestion_control", "udp_relay_mode", "allow_insecure"].contains(item.name) else { throw ProxyProfileError.unsupported }
+                fields[item.name] = value
+            }
+            if let flag = fields["allow_insecure"], !["0","false"].contains(flag.lowercased()) { throw ProxyProfileError.insecureTLS }
+            return try makeTUIC(host:host, port:port, id:id, password:password, name:uri.fragment ?? host, source:source, sni:fields["sni"],
+                                alpn:fields["alpn"]?.components(separatedBy:",") ?? ["h3"],
+                                congestion:fields["congestion_control"] ?? "bbr", udp:fields["udp_relay_mode"] ?? "native")
+        case "vless":
+            guard uri.password == nil, let id = UUID(uuidString: raw) else { throw ProxyProfileError.invalid }
+            auth = nil; userID = id
+        case "trojan":
+            auth = .trojan(password: raw + (uri.password.map { ":" + $0 } ?? "")); userID = nil
+        case "ss":
+            let decoded = uri.password.map { raw + ":" + $0 } ?? decoded64(raw)
+            guard let value = decoded, let colon = value.firstIndex(of: ":") else { throw ProxyProfileError.invalid }
+            auth = .shadowsocks(method: String(value[..<colon]), password: String(value[value.index(after: colon)...])); userID = nil
+        default: throw ProxyProfileError.unsupported
+        }
+        return try fromEndpoint(uri, source: source, userID: userID, credentials: auth)
+    }
+
+    private static func decoded64(_ raw: String) -> String? {
+        let s = raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let padded = s + String(repeating: "=", count: (4 - s.utf8.count % 4) % 4)
+        return Data(base64Encoded: padded).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    private static func fromVMess(_ encoded: String, source: VPN013ConnectionKind) throws -> Self {
+        guard let plain = decoded64(encoded), let m = try JSONSerialization.jsonObject(with: Data(plain.utf8)) as? [String: Any],
+              Set(m.keys).isSubset(of: ["v","ps","add","port","id","aid","scy","net","type","host","path","tls","sni","fp","alpn","authority","serviceName","mode","pbk","sid","spx"]),
+              let host = m["add"] as? String, let id = (m["id"] as? String).flatMap(UUID.init(uuidString:)) else { throw ProxyProfileError.unsupported }
+        func field(_ key: String, _ fallback: String = "") throws -> String {
+            guard let value = m[key] else { return fallback }
+            if let text = value as? String { return text }
+            guard ["port","v","aid"].contains(key), let n = value as? NSNumber, !isBoolean(n),
+                  Double(n.intValue) == n.doubleValue else { throw ProxyProfileError.invalid }
+            return String(n.intValue)
+        }
+        let network = try field("net", "tcp"), type = try field("type", "none")
+        guard try field("v","2") == "2", try field("aid","0") == "0",
+              let port = Int(try field("port")), (1...65535).contains(port) else { throw ProxyProfileError.unsupported }
+        var q = ["type": network, "security": try field("tls","none")]
+        if q["security"] == "" { q["security"] = "none" }
+        for k in ["sni", "fp", "pbk", "sid", "spx", "alpn"] { let v = try field(k); if !v.isEmpty { q[k] = v } }
+        if network == "grpc" {
+            q["serviceName"] = try field("serviceName", field("path")); q["authority"] = try field("authority", field("host"))
+            q["mode"] = try field("mode", type == "none" ? "gun" : type)
+        } else if ["ws","httpupgrade","xhttp","splithttp"].contains(network) {
+            q["path"] = try field("path","/"); q["host"] = try field("host")
+            if ["xhttp","splithttp"].contains(network) { q["mode"] = try field("mode", type == "none" ? "auto" : type) }
+            else if type != "none" && !type.isEmpty { throw ProxyProfileError.unsupported }
+        } else if type != "none" && !type.isEmpty { throw ProxyProfileError.unsupported }
+        var uri = URLComponents(); uri.scheme = "vmess"; uri.host = host; uri.port = port; uri.fragment = try field("ps",host)
+        uri.queryItems = q.map { URLQueryItem(name: $0.key, value: $0.value) }
+        return try fromEndpoint(uri, source: source, userID: id, credentials: .vmess(cipher: try field("scy","auto")))
+    }
+
+    private static func fromEndpoint(_ uri: URLComponents, source: VPN013ConnectionKind, userID: UUID?, credentials: Credentials?) throws -> Self {
+        guard let host = uri.host, let rawPort = uri.port, (1...65535).contains(rawPort) else { throw ProxyProfileError.invalid }
         var query = [String: String]()
         for item in uri.queryItems ?? [] {
             guard query[item.name] == nil, let value = item.value else { throw ProxyProfileError.invalid }
@@ -129,14 +453,14 @@ struct ProxyProfile: Codable, Equatable {
         }
         let transportName = query["type", default: "tcp"].lowercased()
         guard let transport = Transport(rawValue: transportName == "raw" ? "tcp" : transportName == "splithttp" ? "xhttp" : transportName),
-              let security = Security(rawValue: query["security", default: "tls"].lowercased()) else { throw ProxyProfileError.unsupported }
+              let security = Security(rawValue: query["security", default: uri.scheme == "ss" ? "none" : "tls"].lowercased()) else { throw ProxyProfileError.unsupported }
         let common: Set<String> = ["type", "security", "encryption", "flow", "sni", "fp", "pbk", "sid", "spx", "pqv", "alpn", "allowInsecure", "insecure", "skipTLSVerify", "support-x25519mlkem768"]
-        let specific: Set<String> = transport == .xhttp ? ["host", "path", "mode", "extra", "x_padding_bytes"] : transport == .grpc ? ["serviceName", "authority", "mode"] : transport == .ws ? ["host", "path"] : ["headerType"]
-        guard Set(query.keys).isSubset(of: common.union(specific)), query["headerType", default: "none"] == "none",
+        let specific: Set<String> = transport == .xhttp ? ["host", "path", "mode", "extra", "x_padding_bytes"] : transport == .grpc ? ["serviceName", "authority", "mode"] : [.ws, .httpupgrade].contains(transport) ? ["host", "path"] : ["headerType"]
+        guard transport != .hysteria, Set(query.keys).isSubset(of: common.union(specific)), query["headerType", default: "none"] == "none",
               transport != .grpc || ["", "gun", "multi"].contains(query["mode", default: "gun"]) else { throw ProxyProfileError.unsupported }
-        var value = Self(id: UUID(), source: source, name: uri.fragment.flatMap { $0.isEmpty ? nil : $0 } ?? source.title,
+        var value = Self(credentials: credentials, id: UUID(), source: source, name: uri.fragment.flatMap { $0.isEmpty ? nil : $0 } ?? source.title,
             host: host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), port: UInt16(rawPort), userID: userID,
-            transport: transport, security: security, serverName: query["sni"] ?? host,
+            transport: transport, security: security, serverName: query["sni"] ?? host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
             fingerprint: query["fp", default: security == .reality ? "chrome" : ""],
             publicKey: query["pbk", default: ""], shortID: query["sid", default: ""], flow: query["flow", default: ""],
             path: query["path", default: "/"], httpHost: query["host", default: ""],
@@ -171,7 +495,7 @@ struct ProxyProfile: Codable, Equatable {
                     let sameText = (existing as? String) == padding
                     let number = existing as? NSNumber
                     let sameInteger = number.map {
-                        CFGetTypeID($0) != CFBooleanGetTypeID() && $0.doubleValue.isFinite &&
+                        !isBoolean($0) && $0.doubleValue.isFinite &&
                         $0.doubleValue >= 0 && $0.doubleValue <= 65_536 &&
                         $0.doubleValue.rounded(.towardZero) == $0.doubleValue && String($0.intValue) == padding
                     } ?? false
@@ -186,24 +510,66 @@ struct ProxyProfile: Codable, Equatable {
     }
 
     static func fromOutbound(_ outbound: [String: Any], name: String, source: VPN013ConnectionKind) throws -> Self {
-        guard outbound["protocol"] as? String == "vless",
-              let settings = outbound["settings"] as? [String: Any], let nodes = settings["vnext"] as? [[String: Any]], nodes.count == 1,
+        if outbound["protocol"] as? String == "hysteria" { return try fromHysteriaOutbound(outbound, name: name, source: source) }
+        if outbound["protocol"] as? String == "tuic" {
+            guard Set(outbound.keys).isSubset(of:["protocol","tag","settings"]), let s = outbound["settings"] as? [String:Any],
+                  Set(s.keys) == ["address","port","uuid","password","serverName","alpn","congestionControl","udpRelayMode"],
+                  let host = s["address"] as? String, let n = s["port"] as? NSNumber, !isBoolean(n), Double(n.intValue) == n.doubleValue,
+                  let id = (s["uuid"] as? String).flatMap(UUID.init(uuidString:)), let password = s["password"] as? String,
+                  let sni = s["serverName"] as? String, let alpn = s["alpn"] as? [String],
+                  let congestion = s["congestionControl"] as? String, let udp = s["udpRelayMode"] as? String else { throw ProxyProfileError.invalid }
+            return try makeTUIC(host:host,port:n.intValue,id:id,password:password,name:name,source:source,sni:sni,alpn:alpn,congestion:congestion,udp:udp)
+        }
+        guard let proto = outbound["protocol"] as? String, ["vless","vmess","shadowsocks","trojan"].contains(proto),
+              Set(outbound.keys).isSubset(of: ["tag","protocol","settings","streamSettings"]),
+              let settings = outbound["settings"] as? [String: Any] else { throw ProxyProfileError.unsupported }
+        let grouped = proto == "vless" || proto == "vmess"
+        let container = grouped ? "vnext" : "servers"
+        guard Set(settings.keys) == [container], let nodes = settings[container] as? [[String: Any]], nodes.count == 1,
               let node = nodes.first, let host = node["address"] as? String,
-              let numericPort = node["port"] as? NSNumber, CFGetTypeID(numericPort) != CFBooleanGetTypeID(),
+              let numericPort = node["port"] as? NSNumber, !isBoolean(numericPort),
               numericPort.doubleValue.rounded(.towardZero) == numericPort.doubleValue,
-              (1...65535).contains(numericPort.intValue),
-              let users = node["users"] as? [[String: Any]], users.count == 1, let user = users.first,
-              let rawID = user["id"] as? String, let userID = UUID(uuidString: rawID),
-              (user["encryption"] as? String ?? "none") == "none",
-              let stream = outbound["streamSettings"] as? [String: Any],
-              let security = Security(rawValue: stream["security"] as? String ?? "tls") else { throw ProxyProfileError.invalid }
+              (1...65535).contains(numericPort.intValue) else { throw ProxyProfileError.invalid }
+        let user: [String: Any]
+        let userID: UUID?
+        let credentials: Credentials?
+        if grouped {
+            guard Set(node.keys).isSubset(of: ["address","port","users"]), let users = node["users"] as? [[String: Any]],
+                  users.count == 1, let record = users.first, let id = (record["id"] as? String).flatMap(UUID.init(uuidString:))
+                  else { throw ProxyProfileError.invalid }
+            user = record; userID = id
+            if proto == "vless" {
+                guard Set(user.keys).isSubset(of: ["id","level","email","encryption","flow"]),
+                      (user["encryption"] as? String ?? "none") == "none" else { throw ProxyProfileError.unsupported }
+                credentials = nil
+            } else {
+                guard Set(user.keys).isSubset(of: ["id","level","email","security","alterId"]),
+                      user["alterId"] == nil || user["alterId"] as? Int == 0 else { throw ProxyProfileError.unsupported }
+                credentials = .vmess(cipher: user["security"] as? String ?? "auto")
+            }
+        } else {
+            guard let password = node["password"] as? String else { throw ProxyProfileError.invalid }
+            user = [:]; userID = nil
+            if proto == "trojan" {
+                guard Set(node.keys).isSubset(of: ["address","port","password","level","email"]) else { throw ProxyProfileError.unsupported }
+                credentials = .trojan(password: password)
+            } else {
+                guard Set(node.keys).isSubset(of: ["address","port","password","method","level","email"]),
+                      let method = node["method"] as? String else { throw ProxyProfileError.unsupported }
+                credentials = .shadowsocks(method: method,password: password)
+            }
+        }
+        let stream = outbound["streamSettings"] as? [String: Any] ?? [:]
+        guard outbound["streamSettings"] == nil || outbound["streamSettings"] is [String:Any],
+              let security = Security(rawValue: stream["security"] as? String ?? (proto == "shadowsocks" || proto == "vmess" ? "none" : "tls"))
+              else { throw ProxyProfileError.invalid }
         let network = stream["network"] as? String ?? "tcp"
-        let streamKeys: Set<String> = ["network", "security", "tlsSettings", "realitySettings", "xhttpSettings", "splithttpSettings", "wsSettings", "grpcSettings", "tcpSettings", "rawSettings"]
+        let streamKeys: Set<String> = ["network", "security", "tlsSettings", "realitySettings", "xhttpSettings", "splithttpSettings", "wsSettings", "httpupgradeSettings", "grpcSettings", "tcpSettings", "rawSettings"]
         guard Set(stream.keys).isSubset(of: streamKeys) else { throw ProxyProfileError.unsupported }
         guard let transport = Transport(rawValue: network == "raw" ? "tcp" : network == "splithttp" ? "xhttp" : network) else { throw ProxyProfileError.unsupported }
         let tls = stream[security == .reality ? "realitySettings" : "tlsSettings"] as? [String: Any] ?? [:]
         for key in ["allowInsecure", "insecure", "skipTLSVerify"] where tls[key] != nil {
-            guard let value = tls[key] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID(), !value.boolValue else { throw ProxyProfileError.insecureTLS }
+            guard let value = tls[key] as? NSNumber, isBoolean(value), !value.boolValue else { throw ProxyProfileError.insecureTLS }
         }
         let tlsKeys: Set<String> = ["serverName", "fingerprint", "alpn", "allowInsecure", "insecure", "skipTLSVerify", "publicKey", "shortId", "spiderX", "mldsa65Verify", "show"]
         guard Set(tls.keys).isSubset(of: tlsKeys), tls["show"] as? Bool != true else { throw ProxyProfileError.unsupported }
@@ -211,19 +577,20 @@ struct ProxyProfile: Codable, Equatable {
             guard tls[key] is String else { throw ProxyProfileError.invalid }
         }
         if let alpn = tls["alpn"] { guard alpn is [String] else { throw ProxyProfileError.invalid } }
-        let http = stream[transport == .xhttp ? (stream["xhttpSettings"] != nil ? "xhttpSettings" : "splithttpSettings") : "wsSettings"] as? [String: Any] ?? [:]
+        let http = stream[transport == .xhttp ? (stream["xhttpSettings"] != nil ? "xhttpSettings" : "splithttpSettings") : (transport == .httpupgrade ? "httpupgradeSettings" : "wsSettings")] as? [String: Any] ?? [:]
         let headers = http["headers"] as? [String: String] ?? [:]
         if transport == .ws {
-            guard Set(http.keys).isSubset(of: ["path", "headers"]), Set(headers.keys).isSubset(of: ["Host"]) else { throw ProxyProfileError.unsupported }
+            guard Set(http.keys).isSubset(of: ["path", "headers","host"]), Set(headers.keys).isSubset(of: ["Host"]) else { throw ProxyProfileError.unsupported }
         }
+        if transport == .httpupgrade, !Set(http.keys).isSubset(of: ["host","path"]) { throw ProxyProfileError.unsupported }
         if let tcp = (stream["tcpSettings"] ?? stream["rawSettings"]) as? [String: Any], !tcp.isEmpty {
             guard Set(tcp.keys) == ["header"], let header = tcp["header"] as? [String: Any],
                   Set(header.keys) == ["type"], header["type"] as? String == "none" else { throw ProxyProfileError.unsupported }
         }
         let grpc = stream["grpcSettings"] as? [String: Any] ?? [:]
         guard Set(grpc.keys).isSubset(of: ["serviceName", "authority", "multiMode"]) else { throw ProxyProfileError.unsupported }
-        if let flag = grpc["multiMode"] { guard let number = flag as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { throw ProxyProfileError.invalid } }
-        var value = Self(id: UUID(), source: source, name: name, host: host, port: UInt16(numericPort.intValue), userID: userID,
+        if let flag = grpc["multiMode"] { guard let number = flag as? NSNumber, isBoolean(number) else { throw ProxyProfileError.invalid } }
+        var value = Self(credentials: credentials, id: UUID(), source: source, name: name, host: host, port: UInt16(numericPort.intValue), userID: userID,
             transport: transport, security: security, serverName: tls["serverName"] as? String ?? host,
             fingerprint: tls["fingerprint"] as? String ?? (security == .reality ? "chrome" : ""),
             publicKey: tls["publicKey"] as? String ?? "", shortID: tls["shortId"] as? String ?? "",
@@ -249,8 +616,31 @@ struct ProxyProfile: Codable, Equatable {
 
     func outbound(resolvedHost: String? = nil, additionalHosts: [String: String] = [:]) throws -> [String: Any] {
         try validate()
-        var user: [String: Any] = ["id": userID.uuidString.lowercased(), "encryption": "none", "level": 0]
-        if !flow.isEmpty { user["flow"] = flow }
+        if let options = tuic, let id = userID {
+            return ["tag":"vpn013-proxy", "protocol":"tuic", "settings":["address":resolvedHost ?? host, "port":Int(port),
+                    "uuid":id.uuidString.lowercased(), "password":options.password, "serverName":serverName, "alpn":alpn,
+                    "congestionControl":options.congestionControl, "udpRelayMode":options.udpRelayMode]]
+        }
+        if transport == .hysteria, let auth = hysteriaAuth {
+            var tls: [String:Any] = ["serverName":serverName,"alpn":alpn]
+            if !fingerprint.isEmpty { tls["fingerprint"] = fingerprint }
+            var stream: [String:Any] = ["network":"hysteria","security":"tls","hysteriaSettings":["version":2,"auth":auth]]
+            if let options = hysteriaOptions {
+                if !options.pins.isEmpty { tls["pinnedPeerCertSha256"] = options.pins.joined(separator:",") }
+                if !options.verifyNames.isEmpty { tls["verifyPeerCertByName"] = options.verifyNames.joined(separator:",") }
+                tls["echConfigList"] = options.ech
+                var finalMask: [String:Any] = [:]
+                if let ports = options.hopPorts { finalMask["quicParams"] = ["udpHop":["ports":ports]] }
+                if let mask = options.maskPassword {
+                    var fields: [String:Any] = ["password":mask]
+                    if let low = options.minimumPacket, let high = options.maximumPacket { fields["packetSize"] = String(low) + "-" + String(high) }
+                    finalMask["udp"] = [["type":"salamander","settings":fields]]
+                }
+                if !finalMask.isEmpty { stream["finalmask"] = finalMask }
+            }
+            stream["tlsSettings"] = tls
+            return ["tag":"vpn013-proxy","protocol":"hysteria","settings":["version":2,"address":resolvedHost ?? host,"port":Int(port)],"streamSettings":stream]
+        }
         var stream: [String: Any] = ["network": transport.rawValue, "security": security.rawValue]
         var tls: [String: Any] = ["serverName": serverName]
         if !fingerprint.isEmpty { tls["fingerprint"] = fingerprint }
@@ -260,7 +650,8 @@ struct ProxyProfile: Codable, Equatable {
             if let value = realitySpiderX { tls["spiderX"] = value }
             if let value = realityVerify { tls["mldsa65Verify"] = value }
         }
-        stream[security == .reality ? "realitySettings" : "tlsSettings"] = tls
+        if security != .none { stream[security == .reality ? "realitySettings" : "tlsSettings"] = tls }
+        if transport == .httpupgrade { stream["httpupgradeSettings"] = ["path": path, "host": httpHost] }
         if transport == .ws { stream["wsSettings"] = ["path": path, "headers": httpHost.isEmpty ? [:] : ["Host": httpHost]] }
         if transport == .xhttp {
             var http: [String: Any] = [:]
@@ -279,7 +670,21 @@ struct ProxyProfile: Codable, Equatable {
             if let authority = grpcAuthority { grpc["authority"] = authority }
             if let multi = grpcMultiMode { grpc["multiMode"] = multi }; stream["grpcSettings"] = grpc
         }
-        return ["tag": "vpn013-proxy", "protocol": "vless", "settings": ["vnext": [["address": resolvedHost ?? host, "port": Int(port), "users": [user]]]], "streamSettings": stream]
+        var node: [String: Any] = ["address": resolvedHost ?? host, "port": Int(port)]
+        let key: String
+        switch credentials {
+        case .trojan(let password)?: key = "servers"; node["password"] = password
+        case let .shadowsocks(method,password)?: key = "servers"; node["method"] = method; node["password"] = password
+        case .vmess(let cipher)?:
+            guard let id = userID else { throw ProxyProfileError.invalid }
+            key = "vnext"; node["users"] = [["id": id.uuidString.lowercased(), "security": cipher]]
+        case nil:
+            guard let id = userID else { throw ProxyProfileError.invalid }
+            var user: [String: Any] = ["id": id.uuidString.lowercased(), "encryption": "none", "level": 0]
+            if !flow.isEmpty { user["flow"] = flow }
+            key = "vnext"; node["users"] = [user]
+        }
+        return ["tag": "vpn013-proxy", "protocol": protocolName, "settings": [key: [node]], "streamSettings": stream]
     }
 }
 
@@ -297,7 +702,7 @@ private enum ProxyXHTTPOptions {
         let permitted = ranges.union(flags).union(numbers).union(strings).union(["headers", "xmux", "downloadSettings"])
         guard Set(input.keys).isSubset(of: permitted) else { throw ProxyProfileError.unsupported }
         func integer(_ value: Any, signed: Bool = false) -> Bool {
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return false }
+            guard let number = value as? NSNumber, !isBoolean(number) else { return false }
             return number.doubleValue.isFinite && number.doubleValue.rounded(.towardZero) == number.doubleValue && number.doubleValue >= (signed ? -1 : 0) && number.doubleValue <= 1_000_000_000
         }
         func range(_ value: Any) -> Bool {
@@ -334,7 +739,7 @@ private enum ProxyXHTTPOptions {
             }
             if let limit = limits[key], upper(value) > limit { throw ProxyProfileError.unsupported }
             if strings.contains(key) { guard text(value) else { throw ProxyProfileError.invalid } }
-            if flags.contains(key) { guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { throw ProxyProfileError.invalid } }
+            if flags.contains(key) { guard let value = value as? NSNumber, isBoolean(value) else { throw ProxyProfileError.invalid } }
             if key == "headers" {
                 guard let headers = value as? [String: String], headers.count <= 32,
                       headers.allSatisfy({ text($0.key, maximum: 128) && !$0.key.isEmpty && $0.key.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) } && $0.key.lowercased() != "host" && text($0.value) }) else { throw ProxyProfileError.invalid }
@@ -344,7 +749,7 @@ private enum ProxyXHTTPOptions {
                 // This historical field is absent from the pinned SDK's
                 // XmuxConfig. Only the inert legacy zero is recognized.
                 if let legacy = xmux.removeValue(forKey: "cMaxLifetimeMs") {
-                    guard let number = legacy as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                    guard let number = legacy as? NSNumber, !isBoolean(number),
                           number.doubleValue == 0 else { throw ProxyProfileError.unsupported }
                 }
                 guard Set(xmux.keys).isSubset(of: ["maxConcurrency", "maxConnections", "cMaxReuseTimes", "hMaxRequestTimes", "hMaxReusableSecs", "hKeepAlivePeriod"]),
@@ -377,16 +782,102 @@ private enum ProxyXHTTPOptions {
     }
 }
 
+/// Conversions for the explicit import preview.
+enum PanelNativeLink {
+    private static func clean(_ s: String, _ limit: Int) -> Bool {
+        !s.isEmpty && s.utf8.count <= limit && !s.unicodeScalars.contains { $0.value < 32 || $0.value == 127 }
+    }
+    private static func fields(_ url: URLComponents, allowed: Set<String>) throws -> [String:String] {
+        var q: [String:String] = [:]
+        for item in url.queryItems ?? [] {
+            guard allowed.contains(item.name), q[item.name] == nil, let v = item.value, clean(v,2048) else { throw ProxyProfileError.invalid }
+            q[item.name] = v
+        }
+        return q
+    }
+    private static func safeHost(_ host: String) -> Bool {
+        let v = host.trimmingCharacters(in: CharacterSet(charactersIn:"[]"))
+        if v.contains(":") {
+            return validIPv6(v)
+        }
+        return !v.isEmpty && v.utf8.count <= 253 && v.split(separator:".",omittingEmptySubsequences:false).allSatisfy {
+            (1...63).contains($0.utf8.count) && $0.first != "-" && $0.last != "-" &&
+                $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        }
+    }
+    static func wireguard(_ text: String) throws -> (name:String, config:String)? {
+        let prefix = text.prefix(12).lowercased()
+        if prefix.hasPrefix("vpn://") {
+            guard text.utf8.count <= 65536 else { throw ProxyProfileError.tooLarge }
+            let raw = String(text.dropFirst(6)).replacingOccurrences(of:"-",with:"+").replacingOccurrences(of:"_",with:"/")
+            let padded = raw + String(repeating:"=",count:(4-raw.utf8.count%4)%4)
+            guard let bytes = Data(base64Encoded:padded), let body = String(data:bytes,encoding:.utf8),
+                  body.hasPrefix("[Interface]"), body.contains("[Peer]") else { throw ProxyProfileError.invalid }
+            let remark = body.components(separatedBy:.newlines).first { $0.hasPrefix("# Name = ") }.map { String($0.dropFirst(9)) }
+            return (remark.flatMap { clean($0,128) ? $0 : nil } ?? "AmneziaWG",body)
+        }
+        guard prefix.hasPrefix("wireguard://") else { return nil }
+        guard text.utf8.count <= 16384, let uri = URLComponents(string:text), let host = uri.host, safeHost(host),
+              let port = uri.port, (1...65535).contains(port), uri.password == nil, uri.path.isEmpty || uri.path == "/",
+              let key = uri.user, Data(base64Encoded:key)?.count == 32 else { throw ProxyProfileError.invalid }
+        let q = try fields(uri,allowed:["publickey","address","mtu","dns","presharedkey","keepalive"])
+        guard let pub = q["publickey"], Data(base64Encoded:pub)?.count == 32, let ip = q["address"] else { throw ProxyProfileError.invalid }
+        var config = ["[Interface]","PrivateKey = " + key,"Address = " + ip]
+        if let m = q["mtu"] { guard let number=Int(m), (576...65535).contains(number) else { throw ProxyProfileError.invalid }; config.append("MTU = " + m) }
+        if let dns = q["dns"] { config.append("DNS = " + dns) }
+        let ipHost = host.trimmingCharacters(in:CharacterSet(charactersIn:"[]"))
+        let endpoint = ipHost.contains(":") ? "[" + ipHost + "]" : ipHost
+        config += ["[Peer]","PublicKey = " + pub,"Endpoint = " + endpoint + ":" + String(port),"AllowedIPs = 0.0.0.0/0, ::/0"]
+        if let p = q["presharedkey"] { guard Data(base64Encoded:p)?.count == 32 else { throw ProxyProfileError.invalid };config.append("PresharedKey = " + p) }
+        if let k = q["keepalive"] { guard UInt16(k) != nil else { throw ProxyProfileError.invalid };config.append("PersistentKeepalive = " + k) }
+        let name = uri.fragment ?? host
+        guard clean(name,128) else { throw ProxyProfileError.invalid }
+        return (name,config.joined(separator:"\n"))
+    }
+    static func telegram(_ text:String) throws -> URL? {
+        guard text.prefix(5).lowercased()=="tg://" else { return nil }
+        guard text.utf8.count <= 8192, let uri = URLComponents(string:text), uri.host=="proxy", uri.user==nil, uri.password==nil, uri.port==nil, uri.path.isEmpty, uri.fragment==nil else { throw ProxyProfileError.invalid }
+        let q = try fields(uri,allowed:["server","port","secret"])
+        guard let host = q["server"], safeHost(host), let port = q["port"].flatMap(UInt16.init), port > 0,
+              let secret = q["secret"], (32...1024).contains(secret.utf8.count), secret.utf8.count%2==0,
+              secret.allSatisfy({ $0.isASCII && $0.isHexDigit }), let url=uri.url else { throw ProxyProfileError.invalid }
+        return url
+    }
+}
+
 enum ProxyImport {
     // Source-only budget. A full subscription repeats large routing tables in
     // every JSON object; only the small validated transport models are retained.
     // The encrypted profile and extension budgets remain unchanged at 1 MiB.
     static let maximumBytes = 32 * 1_048_576
+
+    private static func panelGroup(name: String, config: [String: Any], outbounds: [[String: Any]], source: VPN013ConnectionKind) throws -> ProxyProfile? {
+        guard let route = config["routing"] as? [String: Any], let balancers = route["balancers"] as? [[String: Any]],
+              let rules = route["rules"] as? [[String: Any]], let selectedTag = rules.last?["balancerTag"] as? String,
+              let selected = balancers.first(where: { $0["tag"] as? String == selectedTag }),
+              let selectors = selected["selector"] as? [String], selectors.contains(name), selectors.count > 1 else { return nil }
+        guard selectors.count <= 50, selectors.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 128 }) else { throw ProxyProfileError.invalid }
+        let matches = outbounds.filter { node in
+            guard let tag = node["tag"] as? String else { return false }
+            return selectors.contains(where: { tag.hasPrefix($0) })
+        }
+        guard (1...50).contains(matches.count), let first = matches.first, first["tag"] as? String == name else { throw ProxyProfileError.invalid }
+        var primary = try ProxyProfile.fromOutbound(first, name: name, source: source)
+        primary.panelAlternatives = try matches.dropFirst().map { item in
+            guard item["protocol"] as? String == primary.protocolName, let tag = item["tag"] as? String else { throw ProxyProfileError.invalid }
+            var value = try ProxyProfile.fromOutbound(item, name: tag, source: source)
+            value.id = ProxyProfile.placeholderID
+            return value
+        }
+        try primary.validate()
+        return primary
+    }
     static func profiles(_ data: Data, source: VPN013ConnectionKind) throws -> [ProxyProfile] {
         guard data.count <= maximumBytes else { throw ProxyProfileError.tooLarge }
         guard source != .amneziawg, let raw = String(data: data, encoding: .utf8) else { throw ProxyProfileError.invalid }
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.first != "{" && text.first != "[" && !text.hasPrefix("vless://") && !text.hasPrefix("#") {
+        let prefix = text.prefix(12).lowercased()
+        if text.first != "{" && text.first != "[" && !["vless://", "hysteria2://", "hy2://","tuic://","vmess://","trojan://","ss://"].contains(where: { prefix.hasPrefix($0) }) && !text.hasPrefix("#") {
             let compact = text.filter { !$0.isWhitespace }
             guard compact.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "+/=_-".contains($0)) }) else { throw ProxyProfileError.unsupported }
             let padded = compact.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") + String(repeating: "=", count: (4 - compact.count % 4) % 4)
@@ -399,7 +890,7 @@ enum ProxyImport {
             var configCount = 0
             func add(_ profile: ProxyProfile, rank: Int) throws {
                 func identity(_ value: ProxyProfile) -> ProxyProfile {
-                    var value = value; value.id = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!; value.name = "identity"; return value
+                    var value = value; value.id = ProxyProfile.placeholderID; if value.panelAlternatives == nil { value.name = "identity" }; return value
                 }
                 if let index = ranked.firstIndex(where: { identity($0.profile) == identity(profile) }) {
                     if rank >= ranked[index].rank { ranked[index] = (profile, rank) }
@@ -411,12 +902,17 @@ enum ProxyImport {
             try ProxyJSONSource.forEachObject(Data(text.utf8)) { bytes in
                 func decode() throws {
                 guard let config = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw ProxyProfileError.invalid }
-                guard let outbounds = config["outbounds"] as? [[String: Any]] else { throw ProxyProfileError.invalid }
+                guard let outbounds = config["outbounds"] as? [[String: Any]] ?? (config["protocol"] is String ? [config] : nil) else { throw ProxyProfileError.invalid }
                 let meta = config["meta"] as? [String: Any] ?? [:]
                 let name = meta["serverName"] as? String ?? config["remarks"] as? String ?? source.title
                 let automatic = name.lowercased().contains("авто") || name.lowercased().contains("auto")
+                if automatic, let group = try panelGroup(name: name, config: config, outbounds: outbounds, source: source) {
+                    try add(group, rank: 2)
+                    configCount += 1
+                    return
+                }
                 var first = true
-                for outbound in outbounds where outbound["protocol"] as? String == "vless" {
+                for outbound in outbounds where ["vless", "hysteria", "tuic", "vmess", "trojan", "shadowsocks"].contains(outbound["protocol"] as? String ?? "") {
                     let tag = outbound["tag"] as? String ?? ""
                     let reserve = ["backup-", "reserve-", "auto-", "lte-entry-"].contains(where: { tag.hasPrefix($0) })
                     let rank = reserve || automatic ? 0 : (first ? 2 : 1)

@@ -68,7 +68,7 @@ struct ProxyTunnelPayload: Codable, Equatable {
     var automaticCandidates: [ProxyProfile]? = nil
     var automaticEnabled: Bool? = nil
     var subscriptionID: UUID? = nil
-    var candidates: [ProxyProfile] { automaticCandidates ?? [profile] }
+    var candidates: [ProxyProfile] { automaticCandidates ?? profile.panelCandidates }
     func validate() throws {
         try profile.validate(); try routing.validate()
         guard (1...50).contains(candidates.count), Set(candidates.map { $0.id }).count == candidates.count,
@@ -76,7 +76,7 @@ struct ProxyTunnelPayload: Codable, Equatable {
         for candidate in candidates { try candidate.validate() }
     }
     func selecting(_ index: Int) -> Self {
-        var value = self; value.profile = candidates[index]; return value
+        var value = self; value.automaticCandidates = candidates; value.profile = candidates[index]; return value
     }
     private func checkAdditional(_ hosts: [String: String]) throws {
         for endpoint in profile.additionalEndpoints {

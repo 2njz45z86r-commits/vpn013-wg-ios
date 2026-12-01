@@ -33,7 +33,7 @@ import Foundation
         let file = directory.appendingPathComponent("proxy-subscriptions-v1.encrypted")
         let bytes = try Data(contentsOf: file)
         let text = String(decoding: bytes, as: UTF8.self)
-        expect(!text.contains("private-test-token") && !text.contains("node0.example.invalid") && !text.contains(prototype.userID.uuidString.lowercased()))
+        expect(!text.contains("private-test-token") && !text.contains("node0.example.invalid") && !text.contains(prototype.userID!.uuidString.lowercased()))
         let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
         expect(permissions?.intValue == 0o600)
         var tampered = bytes; tampered[tampered.count / 2] ^= 1; try tampered.write(to: file)

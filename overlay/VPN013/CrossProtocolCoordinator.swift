@@ -14,6 +14,12 @@ final class CrossProtocolCoordinator {
     private let stopEngine: (@escaping (Error?) -> Void) -> Void
     private let pauseEngine: (Bool) -> Void
     private let ended: (Error) -> Void
+    private var established = false
+    private var retry: DispatchWorkItem?
+    private var retryDelay: TimeInterval = 15
+    var scheduleRetry: (TimeInterval,DispatchWorkItem) -> Void = { delay,item in
+        DispatchQueue.main.asyncAfter(deadline:.now()+delay,execute:item)
+    }
     private var generation = 0
     var revision: Int { generation }
     private var pending: ((Error?) -> Void)?
@@ -37,41 +43,73 @@ final class CrossProtocolCoordinator {
             if let error = error {
                 if !self.failed() { self.finish(error) }
             } else {
-                self.phase = .running(index); self.pauseEngine(self.selection.enabled)
+                self.established = true; self.phase = .running(index); self.pauseEngine(self.selection.enabled)
                 let done = self.pending; self.pending = nil; done?(nil); self.changed?()
             }
         }
     }
     func verifiedTraffic() {
-        guard case .running = phase else { return }; selection.verifiedTraffic(); trafficConfirmed = true
+        guard case .running = phase else { return }; retry?.cancel(); retry = nil; retryDelay = 15
+        selection.verifiedTraffic(); trafficConfirmed = true
     }
     /// False means the existing group must retain its normal retry schedule.
     @discardableResult func failed() -> Bool {
         guard phase != .idle, phase != .stopped else { return false }
         if case .switching = phase { return true }
+        if established, selection.enabled, retry != nil { return false }
+        let previous = selection.current
         switch selection.failed(networkAvailable: networkAvailable) {
         case .tryGroup(let index):
             trafficConfirmed = false; generation += 1; let stamp = generation; phase = .switching(index); changed?()
             stopEngine { [weak self] error in
                 guard let self = self, self.generation == stamp, !self.selection.stopped else { return }
                 if let error = error { self.finish(error); return }
-                self.phase = .starting(index); self.changed?(); self.launch(index)
+                let next = self.selection.enabled ? index : previous
+                if next != index { self.selection.resume(at:previous) }
+                self.phase = .starting(next); self.changed?(); self.launch(next)
             }
             return true
         case .exhausted:
+            if established {
+                waitToRetry()
+                return true
+            }
             finish(NSError(domain: "VPN013.CrossProtocol", code: 2,
                 userInfo: [NSLocalizedDescriptionKey: "Ни одна загруженная конфигурация не подтвердила VPN-трафик. Проверьте интернет, срок доступа и обновите ключ в кабинете провайдера."]))
             return true
-        case .paused, .waitForNetwork, .stopped: return false
+        case .waitForNetwork:
+            if established {
+                waitToRetry()
+                return true
+            }
+            return false
+        case .paused, .stopped: return false
         }
     }
+    private func waitToRetry() {
+        guard retry == nil, !selection.stopped, selection.enabled else { return }
+        trafficConfirmed = false
+        let stamp = generation
+        let item = DispatchWorkItem { [weak self] in
+            guard let self = self, self.generation == stamp, self.selection.enabled, !self.selection.stopped else { return }
+            self.retry = nil
+            guard self.networkAvailable else { self.waitToRetry(); return }
+            self.selection.resume(at:self.selection.current)
+            _ = self.failed()
+        }
+        retry = item; scheduleRetry(retryDelay,item); retryDelay = min(retryDelay * 2,120)
+        changed?()
+    }
     func setEnabled(_ enabled: Bool) {
+        guard selection.enabled != enabled else { return }
         selection.enabled = enabled
+        if !enabled { retry?.cancel(); retry = nil; retryDelay = 15 }
         if case .running = phase { pauseEngine(enabled) }
         changed?()
     }
     private func finish(_ error: Error) {
         guard phase != .stopped else { return }
+        retry?.cancel(); retry = nil
         generation += 1; let stamp = generation; selection.stop(); phase = .stopped
         stopEngine { [weak self] _ in
             guard let self = self, self.generation == stamp else { return }
@@ -81,6 +119,7 @@ final class CrossProtocolCoordinator {
         }
     }
     func stop(completion: @escaping () -> Void) {
+        retry?.cancel(); retry = nil
         generation += 1; selection.stop(); phase = .stopped
         let done = pending; pending = nil
         done?(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))

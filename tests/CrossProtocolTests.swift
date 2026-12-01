@@ -32,7 +32,7 @@ import Foundation
         starts[1](nil); starts[1](failure)
         expect(completion == [true] && coordinator.phase == .running(1), "duplicate start callback ignored")
         coordinator.networkAvailable = false
-        expect(!coordinator.failed(), "offline must not skip protocol")
+        expect(coordinator.failed() && coordinator.phase == .running(1), "offline holds established tunnel during retry interval")
         coordinator.networkAvailable = true; coordinator.setEnabled(false)
         expect(!coordinator.failed() && coordinator.phase == .running(1), "pause retains current engine")
         coordinator.setEnabled(true); coordinator.verifiedTraffic()
@@ -50,6 +50,26 @@ import Foundation
             stop: { done in done(nil) }, pause: { _ in }, ended: { _ in errors += 1 })
         bad.start { if $0 != nil { finished += 1 } }
         expect(bad.phase == .stopped && finished == 1 && errors == 0, "all startup failures complete once with error")
+
+        var backoff: [(TimeInterval,DispatchWorkItem)] = []
+        var recoveryStarts: [Int] = []
+        let recovery = CrossProtocolCoordinator(count:2,enabled:true,start:{ index,_,done in
+            recoveryStarts.append(index); done(nil)
+        }, stop:{ done in done(nil) },pause:{ _ in },ended:{ _ in preconditionFailure("established recovery cancelled NE") })
+        recovery.scheduleRetry = { delay,work in backoff.append((delay,work)) }
+        recovery.start { _ in }
+        recovery.verifiedTraffic()
+        expect(recovery.failed() && recoveryStarts == [0,1],"alternate after degraded primary")
+        expect(recovery.failed() && backoff.map { $0.0 } == [15],"all links down: defer, keep session")
+        recovery.networkAvailable = false; backoff[0].1.perform()
+        expect(backoff.map { $0.0 } == [15,30] && recoveryStarts.count == 2,"offline retry bounded")
+        recovery.networkAvailable = true; backoff[1].1.perform()
+        expect(recoveryStarts == [0,1,0],"network recovery retries existing saved route")
+        recovery.verifiedTraffic(); _ = recovery.failed(); _ = recovery.failed()
+        expect(backoff.last?.0 == 15,"verified traffic resets backoff")
+        let delayed = backoff.last!.1
+        recovery.stop { }; delayed.perform()
+        expect(recovery.phase == .stopped && recoveryStarts.count == 4,"manual stop cancels scheduled retry")
 
         var blockedStarts = 0
         let blocked = CrossProtocolCoordinator(count: 2, enabled: true, start: { _, _, done in blockedStarts += 1; done(nil) },

@@ -9,6 +9,8 @@ xcrun swiftc -parse-as-library -swift-version 5 "$root/overlay/VPN013/ProxyProfi
 "$target/profiles"
 xcrun swiftc -parse-as-library -swift-version 5 "$root/overlay/VPN013/ProxyProfile.swift" "$root/tests/ProxyIssuerCompatibilityTests.swift" -o "$target/issuer"
 "$target/issuer"
+xcrun swiftc -parse-as-library -swift-version 5 "$root/overlay/VPN013/ProxyProfile.swift" "$root/tests/PanelProtocolTests.swift" -o "$target/panel"
+"$target/panel"
 xcrun swiftc -parse-as-library -swift-version 5 "$root/overlay/VPN013/AutomaticMode.swift" "$root/tests/AutomaticModeTests.swift" -o "$target/automatic"
 "$target/automatic"
 xcrun swiftc -parse-as-library -swift-version 5 "$root/overlay/VPN013/CrossProtocolSelection.swift" "$root/overlay/VPN013/CrossProtocolCoordinator.swift" "$root/tests/CrossProtocolTests.swift" -o "$target/cross-protocol"

@@ -39,7 +39,7 @@ jobs:
           from pathlib import Path
           source=Path('../../overlay')
           files=[p for p in source.rglob('*') if p.is_file()]
-          assert len(files)==112
+          assert len(files)==128
           for p in files:
               assert not p.is_symlink()
               target=Path(p.relative_to(source)); target.parent.mkdir(parents=True,exist_ok=True); target.write_bytes(p.read_bytes())

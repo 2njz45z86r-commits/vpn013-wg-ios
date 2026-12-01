@@ -113,8 +113,10 @@ struct CrossProtocolPlan: Codable {
     let version: Int
     let groups: [Group]
     static func matchingProxyCandidates(primary: ProxyTunnelPayload, others: [ProxyTunnelPayload]) -> [ProxyProfile] {
-        [primary.profile] + others.filter {
-            $0.profile.id != primary.profile.id && $0.profile.source == primary.profile.source && $0.routing == primary.routing
+        if primary.profile.panelAlternatives != nil { return primary.profile.panelCandidates }
+        return [primary.profile] + others.filter {
+            $0.profile.id != primary.profile.id && $0.profile.panelAlternatives == nil && $0.profile.source == primary.profile.source &&
+                $0.profile.protocolName == primary.profile.protocolName && $0.routing == primary.routing
         }.map { $0.profile }
     }
     func validate() throws {
@@ -152,9 +154,17 @@ struct CrossProtocolPlan: Codable {
                   (try? value.serviceRoutingIdentity()) == serviceIdentity,
                   serviceIdentity == nil || (value.proxy == nil && payload.proxy == nil),
                   let candidate = try? group(value, name: manager.localizedDescription ?? "AmneziaWG") else { continue }
+            // A manual split route carried by a proxy must also be respected
+            // when the global failover selects a different engine.
+            if let original = first.proxy?.routing, original != ProxyRoutingPolicy(), candidate.proxy?.routing != original { continue }
+            if first.proxy == nil, let route = candidate.proxy?.routing, route != ProxyRoutingPolicy() { continue }
             remaining.append(candidate)
         }
-        let order = [first.kind] + [VPN013ConnectionKind.amneziawg, .happ, .incy, .blacktemple].filter { $0 != first.kind }
+        // The selected group already tried its own protocol. Prefer a different
+        // engine before rechecking many individual rows from that subscription.
+        let order: [VPN013ConnectionKind] = first.kind == .amneziawg
+            ? [.happ, .incy, .blacktemple, .amneziawg]
+            : [.amneziawg, first.kind] + [VPN013ConnectionKind.happ, .incy, .blacktemple].filter { $0 != first.kind }
         remaining = remaining.enumerated().sorted {
             let left = order.firstIndex(of: $0.element.kind) ?? order.count
             let right = order.firstIndex(of: $1.element.kind) ?? order.count
@@ -171,7 +181,8 @@ struct CrossProtocolPlan: Codable {
             } else if var proxy = candidate.proxy {
                 let profiles = proxy.candidates.filter { proxySeen.insert($0.id).inserted }
                 guard !profiles.isEmpty else { continue }
-                proxy.profile = profiles[0]; proxy.automaticCandidates = profiles; candidate.proxy = proxy
+                if proxy.profile.id != profiles[0].id { proxy.profile = profiles[0] }
+                proxy.automaticCandidates = profiles; candidate.proxy = proxy
             }
             groups.append(candidate)
         }

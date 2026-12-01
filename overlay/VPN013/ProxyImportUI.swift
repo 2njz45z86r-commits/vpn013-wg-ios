@@ -233,6 +233,33 @@ final class ProxyImportViewController: UIViewController, UIDocumentPickerDelegat
         do { text = try VPN013SubscriptionRequest.importText(input.text ?? "") }
         catch { show(error); return }
         guard text.utf8.count <= ProxyImport.maximumBytes else { show(ProxyProfileError.tooLarge); return }
+        do {
+            if let wg = try PanelNativeLink.wireguard(text) {
+                guard let manager = (tabBarController as? VPN013UnifiedViewController)?.settingsTunnelsManager else { throw ProxyOperationError.system }
+                let configuration = try TunnelConfiguration(fromWgQuickConfig: wg.config, called: wg.name)
+                let alert = UIAlertController(title: "Добавить в AmneziaWG?", message: wg.name, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "Добавить", style: .default) { [weak self] _ in
+                    self?.busy(true)
+                    manager.add(tunnelConfiguration: configuration) { result in
+                        self?.busy(false)
+                        switch result {
+                        case .success: self?.input.text = ""; self?.navigationController?.popToRootViewController(animated: true)
+                        case .failure: self?.show(ProxyOperationError.system)
+                        }
+                    }
+                })
+                alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true); return
+            }
+            if let telegram = try PanelNativeLink.telegram(text) {
+                let alert = UIAlertController(title:"Открыть прокси в Telegram?",message:"Настройка применяется к трафику Telegram.",preferredStyle:.alert)
+                alert.addAction(UIAlertAction(title:"Открыть Telegram",style:.default) { [weak self] _ in
+                    UIApplication.shared.open(telegram, options: [:]) { ok in
+                        if !ok { self?.show(ProxyOperationError.system) }
+                    }
+                })
+                alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true); return
+            }
+        } catch { show(ProxyProfileError.invalid); return }
         if let url = URL(string: text), url.scheme?.lowercased() == "https" {
             guard VPN013SubscriptionRequest.isSecure(url) else { show(ProxyProfileError.invalid); return }
             self.busy(true)

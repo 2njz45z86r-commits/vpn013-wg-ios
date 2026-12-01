@@ -914,7 +914,7 @@ final class ProxyDetailViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 9 }
     /// Human-readable protocol stack of a saved profile; no keys or identifiers.
     static func protocolText(_ profile: ProxyProfile) -> String {
-        var parts = ["VLESS", profile.transport.rawValue.uppercased(), profile.security == .reality ? "Reality" : "TLS"]
+        var parts = profile.transport == .hysteria ? ["Hysteria 2", "QUIC", "TLS"] : [profile.protocolTitle, profile.transport.rawValue.uppercased(), profile.security.rawValue.uppercased()]
         if profile.flow == "xtls-rprx-vision" { parts.append("Vision") }
         return parts.joined(separator: " · ")
     }

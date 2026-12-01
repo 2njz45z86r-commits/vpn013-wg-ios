@@ -24,6 +24,7 @@ import Foundation
         precondition(configuration.withCString { R013ProxyProbe($0, R013ProxyProbeReset()) } < 0, "Probe rejects a TUN/listener config before any network action")
         precondition("{}".withCString { R013ProxyStart($0, -1) } == -1, "Reject absent TUN without side effects")
         R013ProxyStop(); R013ProxyStop()
+        precondition(R013ActiveProxyProbe(R013ProxyProbeReset(), 0) < 0, "A stopped core cannot report live tunneled traffic")
         guard let raw = R013ProxyStatistics() else { preconditionFailure("No stats buffer") }
         defer { free(raw) }
         let stats = try JSONDecoder().decode(ProxyTraffic.self, from: Data(bytes: raw, count: strlen(raw)))

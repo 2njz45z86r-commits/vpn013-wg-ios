@@ -24,5 +24,9 @@ struct CrossProtocolSelection {
         guard let next = (0..<count).first(where: { !visited.contains($0) }) else { return .exhausted }
         visited.insert(next); current = next; return .tryGroup(next)
     }
+    mutating func resume(at index: Int) {
+        guard !stopped, (0..<count).contains(index) else { return }
+        current = index; visited = [index]
+    }
     mutating func stop() { stopped = true }
 }

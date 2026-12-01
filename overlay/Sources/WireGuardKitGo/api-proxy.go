@@ -26,9 +26,9 @@ import (
 	"unsafe"
 
 	xnet "github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/stats"
-	"github.com/xtls/xray-core/infra/conf/serial"
 	wgproxy "github.com/xtls/xray-core/proxy/wireguard"
 	"golang.org/x/sys/unix"
 
@@ -42,9 +42,16 @@ import (
 	_ "github.com/xtls/xray-core/app/stats"
 	_ "github.com/xtls/xray-core/proxy/blackhole"
 	_ "github.com/xtls/xray-core/proxy/freedom"
+	_ "github.com/xtls/xray-core/proxy/hysteria"
+	_ "github.com/xtls/xray-core/proxy/shadowsocks"
+	_ "github.com/xtls/xray-core/proxy/shadowsocks_2022"
+	_ "github.com/xtls/xray-core/proxy/trojan"
 	_ "github.com/xtls/xray-core/proxy/tun"
 	_ "github.com/xtls/xray-core/proxy/vless/outbound"
+	_ "github.com/xtls/xray-core/proxy/vmess/outbound"
 	_ "github.com/xtls/xray-core/transport/internet/grpc"
+	_ "github.com/xtls/xray-core/transport/internet/httpupgrade"
+	_ "github.com/xtls/xray-core/transport/internet/hysteria"
 	_ "github.com/xtls/xray-core/transport/internet/reality"
 	_ "github.com/xtls/xray-core/transport/internet/splithttp"
 	_ "github.com/xtls/xray-core/transport/internet/tcp"
@@ -122,7 +129,7 @@ func R013ProxyValidate(raw *C.char) C.int {
 	if len(text) == 0 || len(text) > 1048576 {
 		return -1
 	}
-	if _, err := serial.LoadJSONConfig(bytes.NewReader([]byte(text))); err != nil {
+	if _, err := r013LoadPanelJSON([]byte(text)); err != nil {
 		return -4
 	}
 	return 0
@@ -179,7 +186,7 @@ func R013ProxyStart(raw *C.char, fd C.int) (result C.int) {
 	}
 	previousMemoryLimit = debug.SetMemoryLimit(40 << 20) // Soft GC target, not an extension-RSS guarantee.
 	limited = true
-	configuration, err := serial.LoadJSONConfig(bytes.NewReader([]byte(text)))
+	configuration, err := r013LoadPanelJSON([]byte(text))
 	if err != nil {
 		return -4
 	}
@@ -231,6 +238,14 @@ func R013ProxyProbeReset() C.uint64_t {
 	return C.uint64_t(r013Probe.epoch)
 }
 
+func clientProbeProtocol(protocol string) bool {
+	switch protocol {
+	case "vless", "hysteria", "trojan", "vmess", "shadowsocks", "tuic":
+		return true
+	}
+	return false
+}
+
 //export R013ProxyProbe
 func R013ProxyProbe(raw *C.char, epoch C.uint64_t) (result C.double) {
 	result = -1
@@ -252,27 +267,15 @@ func R013ProxyProbe(raw *C.char, epoch C.uint64_t) (result C.double) {
 			Protocol string `json:"protocol"`
 		} `json:"outbounds"`
 	}
-	if json.Unmarshal([]byte(text), &bounded) != nil || len(bounded.Inbounds) != 0 || len(bounded.Outbounds) != 1 || bounded.Outbounds[0].Protocol != "vless" {
+	if json.Unmarshal([]byte(text), &bounded) != nil || len(bounded.Inbounds) != 0 || len(bounded.Outbounds) != 1 || !clientProbeProtocol(bounded.Outbounds[0].Protocol) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	r013Probe.Lock()
-	if uint64(epoch) != r013Probe.epoch || r013Probe.cancel != nil {
-		r013Probe.Unlock()
-		cancel()
+	ctx, release := beginR013Probe(epoch)
+	if release == nil {
 		return
 	}
-	r013Probe.cancel = cancel
-	r013Probe.Unlock()
-	defer func() {
-		cancel()
-		r013Probe.Lock()
-		if uint64(epoch) == r013Probe.epoch {
-			r013Probe.cancel = nil
-		}
-		r013Probe.Unlock()
-	}()
-	configuration, err := serial.LoadJSONConfig(bytes.NewReader([]byte(text)))
+	defer release()
+	configuration, err := r013LoadPanelJSON([]byte(text))
 	if err != nil || ctx.Err() != nil {
 		return
 	}
@@ -283,8 +286,64 @@ func R013ProxyProbe(raw *C.char, epoch C.uint64_t) (result C.double) {
 	if err != nil || instance.Start() != nil || ctx.Err() != nil {
 		return
 	}
+	return r013TunneledHTTP(ctx, instance)
+}
+
+func beginR013Probe(epoch C.uint64_t) (context.Context, func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	r013Probe.Lock()
+	if uint64(epoch) != r013Probe.epoch || r013Probe.cancel != nil {
+		r013Probe.Unlock()
+		cancel()
+		return nil, nil
+	}
+	r013Probe.cancel = cancel
+	r013Probe.Unlock()
+	return ctx, func() {
+		cancel()
+		r013Probe.Lock()
+		if uint64(epoch) == r013Probe.epoch {
+			r013Probe.cancel = nil
+		}
+		r013Probe.Unlock()
+	}
+}
+
+//export R013ActiveProxyProbe
+func R013ActiveProxyProbe(epoch C.uint64_t, backup C.int) (result C.double) {
+	result = -1
+	defer func() {
+		if recover() != nil {
+			result = -1
+		}
+	}()
+	ctx, release := beginR013Probe(epoch)
+	if release == nil {
+		return
+	}
+	defer release()
+	// Stop cancels the probe before taking this lock. The instance therefore
+	// stays alive while this request uses its existing outbound and sessions.
+	r013Proxy.Lock()
+	defer r013Proxy.Unlock()
+	if r013Proxy.instance == nil || ctx.Err() != nil {
+		return
+	}
+	return r013HTTPSProbe(ctx, r013Proxy.instance, backup == 1)
+}
+
+func r013TunneledHTTP(ctx context.Context, instance *core.Instance) (result C.double) {
+	return r013HTTPSProbe(ctx, instance, false)
+}
+
+func r013HTTPSProbe(ctx context.Context, instance *core.Instance, backup bool) (result C.double) {
+	result = -1
+	ip, name, path, method := "1.1.1.1", "one.one.one.one", "/cdn-cgi/trace", http.MethodHead
+	if backup {
+		ip, name, path, method = "8.8.8.8", "dns.google", "/resolve?name=example.com&type=A", http.MethodGet
+	}
 	started := time.Now()
-	conn, err := core.Dial(ctx, instance, xnet.TCPDestination(xnet.ParseAddress("1.1.1.1"), 443))
+	conn, err := core.Dial(session.SetForcedOutboundTagToContext(ctx, "vpn013-proxy"), instance, xnet.TCPDestination(xnet.ParseAddress(ip), 443))
 	if err != nil {
 		return
 	}
@@ -293,11 +352,11 @@ func R013ProxyProbe(raw *C.char, epoch C.uint64_t) (result C.double) {
 	// bounds HTTP reads as well as TLS and dispatch, including cancellation.
 	closeOnCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer closeOnCancel()
-	secured := tls.Client(conn, &tls.Config{ServerName: "one.one.one.one", MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
+	secured := tls.Client(conn, &tls.Config{ServerName: name, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
 	if secured.HandshakeContext(ctx) != nil {
 		return
 	}
-	request, _ := http.NewRequestWithContext(ctx, http.MethodHead, "https://one.one.one.one/cdn-cgi/trace", nil)
+	request, _ := http.NewRequestWithContext(ctx, method, "https://"+name+path, nil)
 	request.Close = true
 	if request.Write(secured) != nil {
 		return

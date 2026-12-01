@@ -32,6 +32,19 @@ jobs:
       - name: Compile the exact app and extension in an isolated development runner
         id: compile
         run: sh build-on-mac.sh
+      - name: Verify panel imports and TCP/UDP against the pinned client engine
+        if: matrix.shard == 'coreA'
+        run: |
+          set -eu
+          sh scripts/check_proxy_models.sh
+          if [ -d "$PWD/build/toolchain/go/bin" ]; then export PATH="$PWD/build/toolchain/go/bin:$PATH"; fi
+          proof=$(mktemp -d "$RUNNER_TEMP/panel-wire.XXXXXX")
+          mkdir "$proof/models" "$proof/core"
+          xcrun swiftc -parse-as-library -swift-version 5 overlay/VPN013/ProxyProfile.swift tests/PanelProtocolTests.swift -o "$proof/models-test"
+          "$proof/models-test" --emit "$proof/models"
+          cp overlay/Sources/WireGuardKitGo/go.mod overlay/Sources/WireGuardKitGo/go.sum overlay/Sources/WireGuardKitGo/r013tuic*.go tests/panel*_test.go "$proof/core/"
+          xcrun swiftc -parse-as-library overlay/VPN013/CrossProtocolSelection.swift overlay/VPN013/CrossProtocolCoordinator.swift tests/CrossProtocolWireDriver.swift -o "$proof/cross-driver"
+          (cd "$proof/core" && VPN013_SWIFT_FAILOVER_DRIVER="$proof/cross-driver" VPN013_SWIFT_FIXTURES="$proof/models" go test -mod=readonly -run TestSwiftPanelWire -v .)
       - name: Check actual reachable Go dependencies
         run: |
           set -eu

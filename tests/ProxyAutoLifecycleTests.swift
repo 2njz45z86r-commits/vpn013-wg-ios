@@ -32,6 +32,7 @@ final class EndpointPingCoordinator {
 enum EndpointPingRanking {
     static func order(hosts: [String?], measurements: [String: EndpointPingResult]) -> [Int] { Array(hosts.indices) }
 }
+func R013ActiveProxyProbe(_ epoch: UInt64, _ backup: Int32) -> Double { fatalError("Lifecycle test must never open a probe") }
 func R013ProxyProbeReset() -> UInt64 { 1 }
 func R013ProxyProbe(_ configuration: UnsafePointer<CChar>?, _ epoch: UInt64) -> Double { fatalError("Lifecycle test must never open a probe") }
 

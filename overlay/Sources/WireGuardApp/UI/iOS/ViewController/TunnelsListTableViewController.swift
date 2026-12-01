@@ -1004,6 +1004,9 @@ class TunnelsListTableViewController: UIViewController {
             self?.presentViewControllerForFileImport()
         }
         alert.addAction(importFileAction)
+        alert.addAction(UIAlertAction(title: "Импортировать ссылку панели", style: .default) { [weak self] _ in
+            self?.navigationController?.pushViewController(ProxyImportViewController(kind: .happ), animated: true)
+        })
 
         let automaticAction = UIAlertAction(title: "Создать режим Авто", style: .default) { [weak self] _ in self?.automaticTapped() }
         automaticAction.isEnabled = tunnelsManager?.mapTunnels { $0 }.contains(where: { !$0.isVPN013Automatic }) ?? false
