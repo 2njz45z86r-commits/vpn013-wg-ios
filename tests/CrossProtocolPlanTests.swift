@@ -111,8 +111,21 @@ final class NETunnelProviderManager {
         expect(grouped.map { $0.id } == [happ.id], "initial group never overrides another configuration's routing")
         let routed = try manager(PrivateTunnelPayload(proxy: JSONEncoder().encode(differentRouting)))
         try CrossProtocolPlan.attach(to: proto, managers: [routed])
-        let routedPlan = try proto.privatePayload()!.crossProtocol!
-        expect(routedPlan.groups[1].proxy?.routing == differentRouting.routing, "next configuration keeps its own routing policy")
+        let isolated = try proto.privatePayload()
+        expect(isolated?.crossProtocol == nil, "full-tunnel recovery cannot switch to a different split-routing policy")
+        var compatible = differentRouting
+        compatible.profile = try profile(.happ)
+        let compatibleManager = try manager(PrivateTunnelPayload(proxy: JSONEncoder().encode(compatible)))
+        let routedProto = routed.protocolConfiguration as! NETunnelProviderProtocol
+        try CrossProtocolPlan.attach(to: routedProto, managers: [primary, compatibleManager])
+        let scopedPlan = try routedProto.privatePayload()?.crossProtocol
+        expect(scopedPlan?.groups.count == 2 && scopedPlan?.groups.allSatisfy { $0.proxy?.routing == differentRouting.routing } == true,
+               "matching split-routing policies remain eligible together")
+        let awgBackup = try manager(PrivateTunnelPayload(configuration: "WG full tunnel"))
+        try CrossProtocolPlan.attach(to: proto, managers: [extra, awgBackup, routed])
+        let mixedPlan = try proto.privatePayload()?.crossProtocol
+        expect(mixedPlan?.groups.map { $0.kind } == [.happ, .amneziawg, .happ],
+               "a compatible WireGuard engine precedes other proxy entries")
         var stale = ProxyTunnelPayload(profile: incy)
         stale.automaticCandidates = [incy, try profile(.incy)]
         let cached = try manager(PrivateTunnelPayload(proxy: JSONEncoder().encode(stale)))

@@ -29,6 +29,9 @@ jobs:
           python3 scripts/tests/make_runtime_log_harness.py "$RUNNER_TEMP/runtime-log.swift"
           swiftc -parse-as-library "$RUNNER_TEMP/runtime-log.swift" -o "$RUNNER_TEMP/runtime-log-test"
           "$RUNNER_TEMP/runtime-log-test"
+      - name: Check subscription models and local failover policy
+        if: matrix.shard == 'coreA'
+        run: sh scripts/check_proxy_models.sh
       - name: Compile the exact app and extension in an isolated development runner
         id: compile
         run: sh build-on-mac.sh
@@ -36,7 +39,6 @@ jobs:
         if: matrix.shard == 'coreA'
         run: |
           set -eu
-          sh scripts/check_proxy_models.sh
           if [ -d "$PWD/build/toolchain/go/bin" ]; then export PATH="$PWD/build/toolchain/go/bin:$PATH"; fi
           proof=$(mktemp -d "$RUNNER_TEMP/panel-wire.XXXXXX")
           mkdir "$proof/models" "$proof/core"
