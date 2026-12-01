@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $output=Join-Path $root 'r013vless/payload/VPN013Engine.exe'
-$go=(Get-Command go.exe -CommandType Application -ErrorAction Stop).Source
+$go=(Get-Command go.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $oldToolchain=$env:GOTOOLCHAIN
 $oldCgo=$env:CGO_ENABLED
 Push-Location (Join-Path $root 'vless-core')
