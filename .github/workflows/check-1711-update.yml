@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   installed-client:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 12
     steps:
       - name: Read the exact 1.7.9 source
