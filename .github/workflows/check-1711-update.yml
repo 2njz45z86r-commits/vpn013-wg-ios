@@ -1,0 +1,50 @@
+name: Check published iPhone update from VPN013 1.7.9
+on:
+  push:
+    branches: [verify/ios-1711-update]
+    paths: ['.github/workflows/check-1711-update.yml']
+permissions:
+  contents: read
+jobs:
+  installed-client:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - name: Read the exact 1.7.9 source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 457db938d06237eed4f2441214cae30984e39b63
+          persist-credentials: false
+      - name: Request the live update with the previous client and verify its IPA
+        env:
+          ACCEPTED_SHA: ac9b2f63390b9250bffdba03bea532db8bed591f4acd65c3d9db2dda1d7c0761
+        run: |
+          set -eu
+          grep -Fx 'VERSION_NAME = 1.7.9' overlay/Sources/WireGuardApp/Config/Version.xcconfig
+          grep -Fx 'CURRENT_PROJECT_VERSION = 35' overlay/Sources/WireGuardApp/Config/Version.xcconfig
+          cd "$RUNNER_TEMP"
+          cat > main.swift <<'SWIFT'
+          import Foundation
+          import CryptoKit
+          import Darwin
+          ClientHTTPTask.request(path: ClientUpdateProtocol.releasePath) { result in
+              do {
+                  let data = try result.get()
+                  let release = try JSONDecoder().decode(ClientAppRelease.self, from: data)
+                  try release.validate()
+                  guard release.isNewer(version: "1.7.9", build: 35),
+                        release.version == "1.7.11", release.build == 37,
+                        release.sha256 == ProcessInfo.processInfo.environment["ACCEPTED_SHA"],
+                        let url = URL(string: release.downloadURL) else { exit(2) }
+                  let bytes = try Data(contentsOf: url)
+                  let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                  guard digest == release.sha256 else { exit(3) }
+                  print("1.7.9 (35) detected \(release.version) (\(release.build)); downloaded \(bytes.count) bytes; SHA256 \(digest)")
+                  exit(0)
+              } catch { print("Catalog or download check failed: \(error.localizedDescription)"); exit(1) }
+          }
+          DispatchQueue.main.asyncAfter(deadline: .now()+250) { exit(4) }
+          dispatchMain()
+          SWIFT
+          swiftc -swift-version 5 "$GITHUB_WORKSPACE/overlay/VPN013/ClientUpdateProtocol.swift" main.swift -o check-update
+          ./check-update
