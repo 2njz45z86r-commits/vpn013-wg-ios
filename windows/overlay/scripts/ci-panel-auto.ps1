@@ -50,6 +50,35 @@ function Invoke-Button($root,[string]$name) {
     $element = Wait-For {Named $root $name} 12 "UI button missing: $name"
     $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
+function Read-FixtureDigest {
+    # The installed manager writes profiles readable only by SYSTEM. Compare
+    # the ciphertext under the same identity and return only its SHA-256.
+    $job = 'VPN013FixtureDigest-' + [Guid]::NewGuid().ToString('N')
+    $name = $job + '.sha256'
+    $report = Join-Path "$installRoot/Data" $name
+    $scriptText = @'
+$ErrorActionPreference = 'Stop'
+$directory = Join-Path $env:ProgramFiles 'VPN013 WG/Data'
+$source = Join-Path $directory 'Configurations/R013CISmoke.conf.dpapi'
+$sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash
+[IO.File]::WriteAllText((Join-Path $directory '__REPORT__'), $sha)
+'@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($scriptText.Replace('__REPORT__',$name)))
+    $powershell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    $action = New-ScheduledTaskAction -Execute $powershell -Argument ("-NoLogo -NoProfile -NonInteractive -EncodedCommand " + $encoded)
+    $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+    Register-ScheduledTask -TaskName $job -Action $action -Principal $principal -ErrorAction Stop | Out-Null
+    try {
+        Start-ScheduledTask -TaskName $job
+        return (Wait-For {if (Test-Path -LiteralPath $report) {
+            $digest = [IO.File]::ReadAllText($report)
+            if ($digest -match '^[0-9A-Fa-f]{64}$') {return $digest}
+        }} 20 'SYSTEM did not return the protected fixture digest')
+    } finally {
+        Unregister-ScheduledTask -TaskName $job -Confirm:$false
+        if (Test-Path -LiteralPath $report) {Remove-Item -LiteralPath $report}
+    }
+}
 $wg = Start-Process $peer -PassThru -WindowStyle Hidden
 $proxy = Start-Process $test -ArgumentList '-test.run=^TestDisposableWindowsTunnel$/^vless$','-test.timeout=5m' -PassThru -WindowStyle Hidden
 try {
@@ -65,7 +94,7 @@ try {
     Copy-Item -LiteralPath "$fixture/R013CISmoke.conf" -Destination $confDir
     $encrypted = Join-Path $confDir 'R013CISmoke.conf.dpapi'
     Wait-For {Test-Path -LiteralPath $encrypted} 15 'Protected native profile missing' | Out-Null
-    $digestBefore = (Get-FileHash -LiteralPath $encrypted).Hash
+    $digestBefore = Read-FixtureDigest
     Select-Item $window 'VLESS'
     Select-Item $window 'Local'
     $auto = Wait-For {Named $window 'Авто · переключать профиль при потере связи'} 10 'Auto control missing'
@@ -110,7 +139,7 @@ try {
     Wait-For { -not (Get-Service -Name 'VPN013WGTunnel$R013CISmoke' -ErrorAction SilentlyContinue) } 20 'Manual Stop failed' | Out-Null
     Start-Sleep -Seconds 26
     if ((Get-NetAdapter -Name 'VPN013-VLESS' -ErrorAction SilentlyContinue).Status -eq 'Up' -or (Get-Service -Name 'VPN013WGTunnel$R013CISmoke' -ErrorAction SilentlyContinue)) {throw 'VPN restarted after manual Stop'}
-    if ((Get-FileHash -LiteralPath $encrypted).Hash -ne $digestBefore) {throw 'Automatic fallback changed saved native profile'}
+    if ((Read-FixtureDigest) -ne $digestBefore) {throw 'Automatic fallback changed saved native profile'}
     [ordered]@{vlessTCPNonce=$true;verifiedTLSProbeBeforeFailure=$true;stillUpAfterPeerFailure=$true;productionGUIAutoSwitched=$true;obfuscatedAWGHandshake=$true;awgUDPNonce=$true;manualStop=$true;noRestartAfter26s=$true;encryptedProfilePreserved=$true;customerDataUsed=$false} | ConvertTo-Json | Set-Content -LiteralPath "$env:RUNNER_TEMP/r013-panel-auto.json"
     Write-Output 'PASS: installed Windows UI switched a broken VLESS tunnel to AmneziaWG, passed data, honored manual Stop and preserved the profile'
 } finally {
