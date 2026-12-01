@@ -81,7 +81,14 @@ struct ProxyProfile: Codable, Equatable {
         switch credentials { case .vmess?: return "vmess"; case .trojan?: return "trojan"; case .shadowsocks?: return "shadowsocks"; case nil: return "vless" }
     }
     var protocolTitle: String {
-        switch protocolName { case "vmess": return "VMess"; case "trojan": return "Trojan"; case "shadowsocks": return "Shadowsocks"; case "hysteria": return "Hysteria 2"; case "tuic": return "TUIC v5"; default: return "VLESS" }
+        switch protocolName {
+        case "vmess": return "VMess"
+        case "trojan": return "Trojan"
+        case "shadowsocks": return "Shadowsocks"
+        case "hysteria": return "Hysteria 2"
+        case "tuic": return "TUIC v5"
+        default: return "VLESS"
+        }
     }
     private static let ssMethods = ["aes-128-gcm","aes-256-gcm","chacha20-ietf-poly1305","xchacha20-ietf-poly1305",
                                     "2022-blake3-aes-128-gcm","2022-blake3-aes-256-gcm","2022-blake3-chacha20-poly1305"]
@@ -355,13 +362,21 @@ struct ProxyProfile: Codable, Equatable {
         return try hysteria(host:host,port:port,auth:auth,sni:tls["serverName"] as? String,name:name,source:source,parameters:fields)
     }
 
-    private static func makeTUIC(host: String, port: Int, id: UUID, password: String, name: String, source: VPN013ConnectionKind, sni: String?, alpn: [String], congestion: String, udp: String) throws -> Self {
-        guard let port = UInt16(exactly:port), port > 0 else { throw ProxyProfileError.invalid }
-        let host = host.trimmingCharacters(in:CharacterSet(charactersIn:"[]"))
-        let result = Self(tuic:TUIC(password:password, congestionControl:congestion, udpRelayMode:udp), id:UUID(),
-                          source:source, name:name, host:host, port:port, userID:id, transport:.tuic, security:.tls,
-                          serverName:sni ?? host, fingerprint:"", publicKey:"", shortID:"", flow:"", path:"", httpHost:"",
-                          serviceName:"", mode:"", alpn:alpn)
+    private struct TUICServer {
+        let host: String
+        let port: Int
+        let userID: UUID
+        let serverName: String?
+        let alpn: [String]
+    }
+
+    private static func makeTUIC(server: TUICServer, options: TUIC, name: String, source: VPN013ConnectionKind) throws -> Self {
+        guard let port = UInt16(exactly: server.port), port > 0 else { throw ProxyProfileError.invalid }
+        let host = server.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let result = Self(tuic: options, id: UUID(), source: source, name: name,
+                          host: host, port: port, userID: server.userID, transport: .tuic, security: .tls,
+                          serverName: server.serverName ?? host, fingerprint: "", publicKey: "", shortID: "", flow: "",
+                          path: "", httpHost: "", serviceName: "", mode: "", alpn: server.alpn)
         try result.validate()
         return result
     }
@@ -387,9 +402,11 @@ struct ProxyProfile: Codable, Equatable {
                 fields[item.name] = value
             }
             if let flag = fields["allow_insecure"], !["0","false"].contains(flag.lowercased()) { throw ProxyProfileError.insecureTLS }
-            return try makeTUIC(host:host, port:port, id:id, password:password, name:uri.fragment ?? host, source:source, sni:fields["sni"],
-                                alpn:fields["alpn"]?.components(separatedBy:",") ?? ["h3"],
-                                congestion:fields["congestion_control"] ?? "bbr", udp:fields["udp_relay_mode"] ?? "native")
+            let server = TUICServer(host: host, port: port, userID: id, serverName: fields["sni"],
+                                    alpn: fields["alpn"]?.components(separatedBy: ",") ?? ["h3"])
+            let options = TUIC(password: password, congestionControl: fields["congestion_control"] ?? "bbr",
+                               udpRelayMode: fields["udp_relay_mode"] ?? "native")
+            return try makeTUIC(server: server, options: options, name: uri.fragment ?? host, source: source)
         case "vless":
             guard uri.password == nil, let id = UUID(uuidString: raw) else { throw ProxyProfileError.invalid }
             auth = nil; userID = id
@@ -518,7 +535,9 @@ struct ProxyProfile: Codable, Equatable {
                   let id = (s["uuid"] as? String).flatMap(UUID.init(uuidString:)), let password = s["password"] as? String,
                   let sni = s["serverName"] as? String, let alpn = s["alpn"] as? [String],
                   let congestion = s["congestionControl"] as? String, let udp = s["udpRelayMode"] as? String else { throw ProxyProfileError.invalid }
-            return try makeTUIC(host:host,port:n.intValue,id:id,password:password,name:name,source:source,sni:sni,alpn:alpn,congestion:congestion,udp:udp)
+            let server = TUICServer(host: host, port: n.intValue, userID: id, serverName: sni, alpn: alpn)
+            let options = TUIC(password: password, congestionControl: congestion, udpRelayMode: udp)
+            return try makeTUIC(server: server, options: options, name: name, source: source)
         }
         guard let proto = outbound["protocol"] as? String, ["vless","vmess","shadowsocks","trojan"].contains(proto),
               Set(outbound.keys).isSubset(of: ["tag","protocol","settings","streamSettings"]),
