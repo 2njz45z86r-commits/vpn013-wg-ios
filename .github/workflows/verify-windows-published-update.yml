@@ -1,0 +1,32 @@
+name: Verify the published Windows update
+on:
+  push:
+    branches: [qa/windows-ota-1.5.8]
+    paths:
+      - '.github/workflows/verify-windows-published-update.yml'
+      - 'windows/qa/**'
+permissions:
+  contents: read
+jobs:
+  security-review:
+    uses: ./.github/workflows/security-review.yml
+  shipped-client:
+    needs: security-review
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Install official 1.5.7 and upgrade from its own Windows UI
+        shell: pwsh
+        run: ./windows/qa/public-update.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-published-update-proof
+          path: ${{ runner.temp }}/verified-public-update.json
+          if-no-files-found: error
