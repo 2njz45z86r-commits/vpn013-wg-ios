@@ -49,7 +49,11 @@ if ($blocks.Count -ne 1) { throw 'Unable to identify exact control code' }
 $extra = @'
 public static class UpdateUI {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr root,IntPtr after,string klass,string name);
-    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window,int id);
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr button);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr w,uint message,IntPtr wp,IntPtr lp);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr w);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr w);
     public static IntPtr Dialog(uint pid) {
         IntPtr w=IntPtr.Zero;
         while((w=FindWindowEx(IntPtr.Zero,w,"#32770","Обновления VPN013"))!=IntPtr.Zero) {
@@ -57,9 +61,15 @@ public static class UpdateUI {
         }
         return IntPtr.Zero;
     }
-    public static bool CloseOK(IntPtr w) {
-        var b=GetDlgItem(w,1);
-        return b!=IntPtr.Zero && PanelControls.Number(b,245,0,0)!=-1;
+    public static bool ClickOKWhenReady(IntPtr w) {
+        // A Windows MB_OK-only message box can assign IDCANCEL to the
+        // visible OK button so that Escape also dismisses it.
+        var b=PanelControls.Find(w,"Button","OK");
+        if(b==IntPtr.Zero)b=PanelControls.Find(w,"Button","ОК");
+        if(b==IntPtr.Zero || !IsWindowVisible(b) || !IsWindowEnabled(b))return false;
+        var id=GetDlgCtrlID(b);
+        if(id!=1 && id!=2)return false;
+        return PostMessage(b,245,IntPtr.Zero,IntPtr.Zero);
     }
 }
 '@
@@ -115,7 +125,8 @@ $dialog = Wait-Until {
         [void][PanelControls]::Number($button,245,0,0)
     }
 } 100 'The previous app did not show its update check result'
-if (-not [UpdateUI]::CloseOK($dialog)) { throw 'Could not close the verified update result' }
+Wait-Until { [UpdateUI]::ClickOKWhenReady($dialog) } 15 'The result dialog did not create its OK button' | Out-Null
+Wait-Until { -not [UpdateUI]::IsWindow($dialog) } 15 'The result dialog did not dismiss' | Out-Null
 $offer = 'Доступно обновление 1.5.8. Профили и привязки к заявкам сохранятся.'
 Wait-Until { (Locate $w 'Static' $offer) -or (Locate $w '\o/ Walk_Static_Class \o/' $offer) } 10 'The actual UI did not offer 1.5.8' | Out-Null
 $installButton = Wait-Until {Locate $w 'Button' 'Установить обновление'} 10 'Missing normal install action'
