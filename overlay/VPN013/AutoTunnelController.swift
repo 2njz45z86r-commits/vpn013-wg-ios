@@ -206,7 +206,7 @@ private final class TunnelHTTPSProbe {
     private var response = Data()
     private var requestStartedAt: TimeInterval?
     private var slowLatency: Double?
-    private let endpoints = [("www.apple.com", "/library/test/success.html"), ("one.one.one.one", "/cdn-cgi/trace")]
+    private let endpoints = [("www.apple.com", "/library/test/success.html"), ("dns.google", "/resolve?name=example.com&type=A")]
     init(provider: NEPacketTunnelProvider) { self.provider = provider }
     func run(completion: @escaping (Bool, Double?) -> Void) { self.completion = completion; attempt() }
     func cancel() { completion = nil; cleanup() }

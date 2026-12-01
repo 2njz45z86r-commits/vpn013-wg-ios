@@ -338,9 +338,9 @@ func r013TunneledHTTP(ctx context.Context, instance *core.Instance) (result C.do
 
 func r013HTTPSProbe(ctx context.Context, instance *core.Instance, backup bool) (result C.double) {
 	result = -1
-	ip, name, path, method := "1.1.1.1", "one.one.one.one", "/cdn-cgi/trace", http.MethodHead
+	ip, name, path := "1.1.1.1", "cloudflare-dns.com", "/dns-query?name=example.com&type=A"
 	if backup {
-		ip, name, path, method = "8.8.8.8", "dns.google", "/resolve?name=example.com&type=A", http.MethodGet
+		ip, name, path = "8.8.8.8", "dns.google", "/resolve?name=example.com&type=A"
 	}
 	started := time.Now()
 	conn, err := core.Dial(session.SetForcedOutboundTagToContext(ctx, "vpn013-proxy"), instance, xnet.TCPDestination(xnet.ParseAddress(ip), 443))
@@ -356,7 +356,8 @@ func r013HTTPSProbe(ctx context.Context, instance *core.Instance, backup bool) (
 	if secured.HandshakeContext(ctx) != nil {
 		return
 	}
-	request, _ := http.NewRequestWithContext(ctx, method, "https://"+name+path, nil)
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+name+path, nil)
+	request.Header.Set("Accept", "application/dns-json")
 	request.Close = true
 	if request.Write(secured) != nil {
 		return
@@ -365,8 +366,28 @@ func r013HTTPSProbe(ctx context.Context, instance *core.Instance, backup bool) (
 	if err != nil {
 		return
 	}
-	response.Body.Close()
-	if response.StatusCode != http.StatusOK || ctx.Err() != nil {
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return
+	}
+	var record struct {
+		Status *int
+		Answer []struct {
+			Type int
+			Data string
+		}
+	}
+	if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&record) != nil || record.Status == nil || *record.Status != 0 || ctx.Err() != nil {
+		return
+	}
+	answered := false
+	for _, answer := range record.Answer {
+		if answer.Type == 1 && xnet.ParseIP(answer.Data).To4() != nil {
+			answered = true
+			break
+		}
+	}
+	if !answered {
 		return
 	}
 	return C.double(float64(time.Since(started)) / float64(time.Millisecond))
