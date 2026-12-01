@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: MIT
+package r013vless
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func fixtureCertificate(t *testing.T, ip net.IP) (string, string) {
+	t.Helper()
+	priv, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	serial, e := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 122))
+	if e != nil {
+		t.Fatal(e)
+	}
+	cert := &x509.Certificate{SerialNumber: serial, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(2 * time.Hour), IPAddresses: []net.IP{ip}, DNSNames: []string{"fixture.vpn013.test"}, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, e := x509.CreateCertificate(rand.Reader, cert, cert, &priv.PublicKey, priv)
+	if e != nil {
+		t.Fatal(e)
+	}
+	key, e := x509.MarshalPKCS8PrivateKey(priv)
+	if e != nil {
+		t.Fatal(e)
+	}
+	dir := t.TempDir()
+	crt := filepath.Join(dir, "fixture.cer")
+	kp := filepath.Join(dir, "fixture.key")
+	if e = os.WriteFile(crt, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(kp, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0600); e != nil {
+		t.Fatal(e)
+	}
+	hash := sha1.Sum(der)
+	thumb := hex.EncodeToString(hash[:])
+	if e = exec.Command("certutil.exe", "-user", "-addstore", "Root", crt).Run(); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() {
+		if e := exec.Command("certutil.exe", "-user", "-delstore", "Root", thumb).Run(); e != nil {
+			t.Error("could not remove fixture certificate")
+		}
+	})
+	return crt, kp
+}
+func TestDisposableWindowsTunnel(t *testing.T) {
+	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("VPN013_TEST_PEER") == "" {
+		t.Skip("requires disposable Windows runner")
+	}
+	// Pick the interface used by the runner. UDP Dial determines a route without sending a datagram.
+	nic, e := net.Dial("udp4", "192.0.2.1:9")
+	if e != nil {
+		t.Fatal(e)
+	}
+	ip := nic.LocalAddr().(*net.UDPAddr).IP
+	nic.Close()
+	echo, e := net.Listen("tcp4", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	port := echo.Addr().(*net.TCPAddr).Port
+	nonce := fixtureID(t)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, nonce) }), ReadHeaderTimeout: 2 * time.Second}
+	go srv.Serve(echo)
+	defer srv.Close()
+	udp, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer udp.Close()
+	go func() {
+		buf := make([]byte, 128)
+		for {
+			n, from, e := udp.ReadFromUDP(buf)
+			if e != nil {
+				return
+			}
+			if string(buf[:n]) == nonce {
+				udp.WriteToUDP([]byte("ok:"+nonce), from)
+			}
+		}
+	}()
+	listener, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: ip})
+	if e != nil {
+		t.Fatal(e)
+	}
+	peerPort := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	crt, kp := fixtureCertificate(t, ip)
+	id := fixtureID(t)
+	peer := map[string]any{"log": map[string]string{"loglevel": "none"}, "inbounds": []any{map[string]any{"listen": ip.String(), "port": peerPort, "protocol": "vless", "settings": map[string]any{"decryption": "none", "clients": []any{map[string]string{"id": id}}}, "streamSettings": map[string]any{"network": "tcp", "security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": crt, "keyFile": kp}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"redirect": echo.Addr().String()}}}}
+	raw, _ := json.Marshal(peer)
+	pc := filepath.Join(t.TempDir(), "peer.json")
+	if e = os.WriteFile(pc, raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	cmd := exec.Command(os.Getenv("VPN013_TEST_PEER"), "run", "-c", pc)
+	if e = cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	deadline := time.Now().Add(8 * time.Second)
+	addr := net.JoinHostPort(ip.String(), fmt.Sprint(peerPort))
+	for {
+		c, e := net.DialTimeout("tcp4", addr, 150*time.Millisecond)
+		if e == nil {
+			c.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("fixture peer failed to bind")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	prof, e := Parse("vless://" + id + "@" + addr + "?security=tls&sni=fixture.vpn013.test&type=tcp#Local")
+	if e != nil {
+		t.Fatal(e)
+	}
+	session, e := Start(prof)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer session.Stop()
+	if _, e = net.InterfaceByName(Adapter); e != nil {
+		t.Fatal("TUN missing", e)
+	}
+	// Only the authenticated peer redirects this benchmark address to the private echo service.
+	dest := net.JoinHostPort("198.18.47.97", fmt.Sprint(port))
+	httpc := http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	var body []byte
+	for i := 0; i < 3; i++ {
+		res, err := httpc.Get("http://" + dest + "/nonce")
+		if err == nil {
+			body, _ = io.ReadAll(io.LimitReader(res.Body, 256))
+			res.Body.Close()
+			if bytes.Equal(body, []byte(nonce)) {
+				break
+			}
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	if string(body) != nonce {
+		t.Fatal("TCP nonce did not traverse TLS/VLESS/TUN")
+	}
+	conn, e := net.DialTimeout("udp4", dest, time.Second)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, e = conn.Write([]byte(nonce)); e != nil {
+		t.Fatal(e)
+	}
+	buf := make([]byte, 128)
+	n, e := conn.Read(buf)
+	if e != nil || string(buf[:n]) != "ok:"+nonce {
+		t.Fatal("UDP nonce did not traverse TLS/VLESS/TUN", e)
+	}
+	session.Stop()
+	select {
+	case <-session.Done:
+	case <-time.After(12 * time.Second):
+		t.Fatal("TUN did not stop")
+	}
+	out, e := exec.Command("powershell.exe", "-NoProfile", "-Command", "@(Get-NetRoute -InterfaceAlias 'VPN013-VLESS' -ErrorAction SilentlyContinue).Count; exit 0").Output()
+	if e != nil || strings.TrimSpace(string(out)) != "0" {
+		t.Fatal("VLESS routes remain")
+	}
+	t.Log("verified authenticated TLS/VLESS TCP and UDP payloads, stopped adapter routes")
+}

@@ -1,0 +1,55 @@
+name: VLESS Windows tunnel
+on:
+  push:
+    branches: [feat/windows-vless-tunnel]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tunnel:
+    if: github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Verify and stage the Windows test binaries
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP vpn013-vless
+          New-Item -ItemType Directory -Path $root | Out-Null
+          function Fetch($url,$dest,$sha) {
+            curl.exe --fail --location --silent --show-error --max-time 180 --output $dest $url
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $dest).Hash -ne $sha){throw 'Pinned asset verification failed'}
+          }
+          Fetch 'https://github.com/2njz45z86r-commits/vpn013-wg-ios/releases/download/windows-source-1.4.0/VPN013WG-1.4.0-windows-source.zip' "$root/source.zip" 'f7c4a928eecc6e40a1d7b0bcf37bf26d7b6de1b449a2ca26f7cf1ffc2bd83e35'
+          Fetch 'https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip' "$root/peer.zip" '1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d'
+          Expand-Archive -LiteralPath "$root/source.zip" -DestinationPath $root
+          Expand-Archive -LiteralPath "$root/peer.zip" -DestinationPath "$root/peer"
+          $source=Join-Path $root vpn013-wg-windows
+          Copy-Item windows/overlay/r013vless -Destination $source -Recurse
+          Copy-Item windows/vless-core -Destination $source -Recurse
+          Copy-Item windows/overlay/scripts/prepare-vless-core.ps1 -Destination "$source/scripts"
+          & "$source/scripts/prepare-vless-core.ps1"
+          $dir=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'VPN013 WG'
+          if(Test-Path -LiteralPath $dir){throw 'Runner already has VPN013 installed'}
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          Copy-Item "$root/peer/wintun.dll" $dir
+          Push-Location $source
+          go test -mod=vendor -c -o "$dir/vless-tests.exe" ./r013vless
+          if($LASTEXITCODE -ne 0){throw 'Test build failed'}
+          Pop-Location
+      - name: Verify real TCP and UDP through the VLESS TUN
+        run: |
+          $env:VPN013_TEST_PEER=Join-Path $env:RUNNER_TEMP 'vpn013-vless/peer/xray.exe'
+          $dir=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'VPN013 WG'
+          & "$dir/vless-tests.exe" -test.v -test.timeout=150s
+          if ($LASTEXITCODE -ne 0){throw 'VLESS verification failed'}

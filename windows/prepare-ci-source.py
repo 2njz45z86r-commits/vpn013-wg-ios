@@ -168,6 +168,7 @@ for target, normalized in ui_normalized:
 subprocess.run([sys.executable, str(workspace/'windows/patch-maintained-ui.py'),
                 '--stage', str(root), '--private-root', str(workspace),
                 '--go', go_executable], check=True)
+subprocess.run([sys.executable,str(workspace/'windows/stage-vless.py'),str(workspace),str(root)],check=True)
 manifest = []
 files = []
 for path in sorted(root.rglob('*')):
