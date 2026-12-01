@@ -150,7 +150,7 @@ class TunnelsListTableViewController: UIViewController {
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.topAnchor.constraint(equalTo: view.topAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            tableView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         ])
 
         configureSummaryHeader()
@@ -1229,9 +1229,12 @@ extension TunnelsListTableViewController: UITableViewDelegate {
         let latency = Self.makeLabel(style: .caption1, color: VPN013Theme.secondaryText)
         latency.text = "Задержка"
         latency.textAlignment = .right
-        let row = UIStackView(arrangedSubviews: [title, latency])
+        let select = UIButton(type: .system)
+        select.setTitle("Выбрать", for: .normal)
+        select.accessibilityIdentifier = "vpn013.profiles.select"
+        select.addTarget(self, action: #selector(selectButtonTapped), for: .touchUpInside)
+        let row = UIStackView(arrangedSubviews: [title, latency, select])
         let accessibilitySize = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        let switchColumn = accessibilitySize ? 0 : UISwitch().intrinsicContentSize.width + 10
         row.axis = accessibilitySize ? .vertical : .horizontal
         row.alignment = accessibilitySize ? .leading : .center
         row.spacing = 12
@@ -1241,7 +1244,7 @@ extension TunnelsListTableViewController: UITableViewDelegate {
         latency.setContentHuggingPriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: header.contentView.layoutMarginsGuide.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: header.contentView.layoutMarginsGuide.trailingAnchor, constant: -switchColumn),
+            row.trailingAnchor.constraint(equalTo: header.contentView.layoutMarginsGuide.trailingAnchor),
             row.topAnchor.constraint(equalTo: header.contentView.topAnchor, constant: 10),
             row.bottomAnchor.constraint(equalTo: header.contentView.bottomAnchor, constant: -10)
         ])

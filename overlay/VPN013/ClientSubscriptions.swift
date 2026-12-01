@@ -190,7 +190,7 @@ final class ClientUpdateCoordinator {
             }
         }
         guard scope != .configurations else { finish(nil); return }
-        ClientHTTPTask.request(path: "/client/releases/vpn013-wg/ios") { [weak self] result in
+        ClientHTTPTask.request(path: ClientUpdateProtocol.releasePath) { [weak self] result in
             guard let self = self else { return }
             var appMessage: String
             switch result {
@@ -235,7 +235,13 @@ final class ClientUpdateCoordinator {
     }
     private func mappingComplete(_ binding: ClientBinding, snapshot: ClientSnapshot, manager: TunnelsManager) -> Bool {
         let available = Set(manager.mapTunnels { $0.persistentProfileIdentifier }.compactMap { $0 })
-        return ClientRosterPlan.mappingComplete(binding.profileIDs, snapshot: snapshot, availableProfileIDs: available)
+        guard ClientRosterPlan.mappingComplete(binding.profileIDs, snapshot: snapshot, availableProfileIDs: available) else { return false }
+        let all = manager.mapTunnels { $0 }
+        return !snapshot.servers.contains { server in
+            guard let id = binding.profileIDs[server.id],
+                  let current = all.first(where: { $0.persistentProfileIdentifier == id }) else { return false }
+            return ClientUpdateProtocol.lithuanianDefault(serverID: server.id, offered: server.name, current: current.name, order: snapshot.orderID) != nil
+        }
     }
     private func validateBaselines(_ bindings: [ClientBinding], manager: TunnelsManager) throws {
         let all = manager.mapTunnels { $0 }
@@ -368,13 +374,16 @@ final class ClientUpdateCoordinator {
             guard let config = configs[server.id] else { completion(ClientUpdateError.invalidDocument); return }
             let all = manager.mapTunnels { $0 }
             let current = registry.bindings[order]?.profileIDs[server.id].flatMap { id in all.first { $0.persistentProfileIdentifier == id } }
-            let named: TunnelConfiguration
-            if let current = current { named = TunnelConfiguration(name: current.name, interface: config.interface, peers: config.peers) }
-            else {
-                var name = server.name; var counter = 1
-                while all.contains(where: { $0.name == name }) { name = server.name + " · " + order.prefix(4) + "-\(counter)"; counter += 1 }
-                named = TunnelConfiguration(name: name, interface: config.interface, peers: config.peers)
+            let requested = current.map {
+                ClientUpdateProtocol.lithuanianDefault(serverID: server.id, offered: server.name, current: $0.name, order: order) ?? $0.name
+            } ?? server.name
+            var name = requested
+            var counter = 1
+            while all.contains(where: { $0 !== current && $0.name == name }) {
+                name = server.name + " · " + order.prefix(4) + "-\(counter)"
+                counter += 1
             }
+            let named = TunnelConfiguration(name: name, interface: config.interface, peers: config.peers)
             func recorded(_ tunnel: TunnelContainer) {
                 guard let id = tunnel.persistentProfileIdentifier else { completion(ClientUpdateError.invalidResponse); return }
                 var candidateMaps = registry.bindings.mapValues { $0.profileIDs }
@@ -386,7 +395,7 @@ final class ClientUpdateCoordinator {
                 do { try saveProgress(); update(index + 1) } catch { completion(error) }
             }
             if let current = current {
-                if current.tunnelConfiguration?.asWgQuickConfig() == named.asWgQuickConfig() { recorded(current) }
+                if current.name == named.name && current.tunnelConfiguration?.asWgQuickConfig() == named.asWgQuickConfig() { recorded(current) }
                 else { manager.modify(tunnel: current, tunnelConfiguration: named, onDemandOption: current.onDemandOption) { error in
                     if let error = error { completion(error) } else { recorded(current) }
                 } }

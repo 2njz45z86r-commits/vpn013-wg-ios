@@ -140,8 +140,12 @@ final class ProxyProfilesManager {
         do {
             guard VPN013SubscriptionRequest.isSecure(url), url.absoluteString.utf8.count <= 16_384 else { throw ProxyProfileError.invalid }
             let records = try subscriptions.load()
-            let old = records.first { $0.url == url && $0.kind == kind } ?? ProxySubscriptionRecord(id: UUID(), kind: kind, url: url, members: [], checkedAt: nil)
-            let desired = try old.replacing(with: profiles)
+            let old = records.first { $0.url == url && $0.kind == kind } ?? records.first { $0.url == url && $0.kind.tabKind == kind.tabKind } ?? ProxySubscriptionRecord(id: UUID(), kind: kind, url: url, members: [], checkedAt: nil)
+            let desired = try old.replacing(with: profiles.map { profile in
+                var stored = profile
+                stored.source = old.kind
+                return stored
+            })
             working = true
             synchronize(desired) { error in self.working = false; self.changed?(); completion(error) }
         } catch { completion(error is ProxyProfileError ? error : ProxyOperationError.unreadable) }
@@ -155,7 +159,7 @@ final class ProxyProfilesManager {
         // while one of them runs overloads iOS (device restart seen on 1.7.7/1.7.8).
         guard !entries.contains(where: { $0.inOperation }) else { completion(ProxyOperationError.stopFirst); return }
         let records: [ProxySubscriptionRecord]
-        do { records = try subscriptions.load().filter { $0.kind == kind } }
+        do { records = try subscriptions.load().filter { $0.kind.tabKind == kind.tabKind } }
         catch { completion(ProxyOperationError.unreadable); return }
         guard !records.isEmpty else { reload(); completion(nil); return }
         working = true; changed?()
@@ -174,12 +178,12 @@ final class ProxyProfilesManager {
             do { identifier = try VPN013SubscriptionIdentity.identifier(for: record.url.host!, directory: PrivateTunnelStore.defaultDirectory) }
             catch { failedRecord(record, ProxySubscriptionError.identity); return }
             let download = ProxySubscriptionDownload(); self.subscriptionDownload = download
-            download.start(record.url, kind: kind, identifier: identifier) { result in
+            download.start(record.url, kind: record.kind, identifier: identifier) { result in
                 switch result {
                 case .failure(let error): failedRecord(record, error)
                 case .success(let data):
                     DispatchQueue.global(qos: .userInitiated).async {
-                        let parsed = Result { try record.replacing(with: ProxyImport.profiles(data, source: kind)) }
+                        let parsed = Result { try record.replacing(with: ProxyImport.profiles(data, source: record.kind)) }
                         DispatchQueue.main.async {
                             switch parsed {
                             case .failure(let error): failedRecord(record, error is ProxyProfileError ? error : ProxyOperationError.unreadable)

@@ -4,6 +4,11 @@ import Foundation
     static func main() throws {
         var count = 0
         func check(_ value: @autoclosure () throws -> Bool) throws { let passed = try value(); precondition(passed); count += 1 }
+        try check(ClientUpdateProtocol.lithuanianDefault(serverID: "ma_ge", offered: "Lithuania", current: "Georgia", order: "1234abcd") == "Lithuania")
+        try check(ClientUpdateProtocol.lithuanianDefault(serverID: "ma_ge", offered: "Литва", current: "Грузия · 1234-2", order: "1234abcd") == "Литва · 1234-2")
+        try check(ClientUpdateProtocol.lithuanianDefault(serverID: "another", offered: "Lithuania", current: "Georgia", order: "1234abcd") == nil)
+        try check(ClientUpdateProtocol.lithuanianDefault(serverID: "ma_ge", offered: "Lithuania", current: "Рабочий", order: "1234abcd") == nil)
+        try check(ClientUpdateProtocol.lithuanianDefault(serverID: "ma_ge", offered: "Lithuania", current: "Lithuania", order: "1234abcd") == nil)
         func fails(_ work: () throws -> Void) { do { try work(); preconditionFailure("Expected rejection") } catch { count += 1 } }
         func snapshot(_ servers: [ClientServer], order: String = "012345abcdef", complete: Bool = true) -> ClientSnapshot {
             let revision = ClientUpdateProtocol.digest(servers.map { $0.id+"\n"+$0.name+"\n"+$0.config+"\n" }.joined())

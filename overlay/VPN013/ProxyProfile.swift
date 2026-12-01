@@ -9,6 +9,11 @@ import Glibc
 
 enum VPN013ConnectionKind: String, Codable, CaseIterable {
     case happ, incy, amneziawg, blacktemple
+    // Keep the original kind for saved profiles, subscription headers and routing.
+    static let tabs: [Self] = [.happ, .amneziawg, .blacktemple]
+    var tabKind: Self { self == .incy ? .happ : self }
+    var tabTitle: String { tabKind == .happ ? "VLESS" : title }
+    var tabID: String { tabKind == .happ ? "vless" : rawValue }
     var title: String {
         switch self {
         case .happ: return "Happ"

@@ -94,27 +94,39 @@ final class CrossProtocolStatusView: UIView {
         title.font = .preferredFont(forTextStyle: .headline); title.textColor = VPN013Theme.text
         detail.font = .preferredFont(forTextStyle: .footnote); detail.textColor = VPN013Theme.secondaryText
         for label in [title, detail] { label.numberOfLines = 0; label.adjustsFontForContentSizeCategory = true }
-        title.numberOfLines = 2; detail.numberOfLines = 0
+        title.numberOfLines = 0
         title.accessibilityIdentifier = "vpn013.cross.kind"; detail.accessibilityIdentifier = "vpn013.cross.current"
         power.setTitle("Выключить VPN", for: .normal); power.tintColor = VPN013Theme.accent
         power.titleLabel?.font = .preferredFont(forTextStyle: .headline)
         power.titleLabel?.adjustsFontForContentSizeCategory = true; power.titleLabel?.numberOfLines = 0
         power.accessibilityIdentifier = "vpn013.cross.stop"
         power.addTarget(self, action: #selector(stopTapped), for: .touchUpInside)
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
         let stack = UIStackView(arrangedSubviews: [title, detail, power]); stack.axis = .vertical; stack.spacing = 6
-        stack.translatesAutoresizingMaskIntoConstraints = false; addSubview(stack)
-        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: topAnchor, constant: 12), stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12), stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14), power.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)])
+        stack.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -12),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -14),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -28),
+            power.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        ])
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     func preferredHeight(width: CGFloat) -> CGFloat {
         let size = CGSize(width: max(1, width - 28), height: .greatestFiniteMagnitude)
-        let heading = min(title.sizeThatFits(size).height, title.font.lineHeight * 2)
+        let heading = title.sizeThatFits(size).height
         let body = detail.sizeThatFits(size).height
         let button = max(44, (power.titleLabel?.sizeThatFits(size).height ?? 20) + 12)
         return ceil(heading + body + button + 36)
     }
     func update(_ value: CrossProtocolRuntime?) {
-        title.text = value.map { ($0.automaticEnabled ? "Общее Авто · " : "VPN · ") + $0.kind.title } ?? "Общее подключение"
+        title.text = value.map { ($0.automaticEnabled ? "Общее Авто · " : "VPN · ") + $0.kind.tabTitle } ?? "Общее подключение"
         if let value = value {
             var lines = [value.name, value.automaticEnabled ? value.phase : "Авто выключено · текущая конфигурация"]
             if let endpoint = value.endpoint { lines.append(endpoint) }

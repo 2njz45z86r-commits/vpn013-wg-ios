@@ -9,7 +9,7 @@ cat build/review/private-profile-cleanup-tests.txt
 python3 - <<'PY'
 import hashlib,json,os,platform,tarfile,time,urllib.error,urllib.request
 from pathlib import Path
-if os.popen('go version 2>/dev/null').read().split()[2:3] and 'go1.26.10' in os.popen('go version').read():
+if os.popen('go version 2>/dev/null').read().split()[2:3] and 'go1.26.11' in os.popen('go version').read():
  print('Go 1.26 installed')
 else:
  # A transient metadata outage must not discard an otherwise valid run.
@@ -24,12 +24,12 @@ else:
    if error.code not in (429, 500, 502, 503, 504) or attempt == 3: raise
    print(f'Go metadata temporarily unavailable (HTTP {error.code}); retrying',flush=True)
    time.sleep(2 ** (attempt + 1))
- release=next(x for x in data if x['version']=='go1.26.10')
+ release=next(x for x in data if x['version']=='go1.26.11')
  arch='arm64' if platform.machine()=='arm64' else 'amd64'
  f=next(f for f in release['files'] if f['os']=='darwin' and f['arch']==arch and f['kind']=='archive')
- # Pinned in the repository (go.dev metadata and dl.google.com .sha256 agreed on 2026-11-04),
+ # Pinned in the repository (Go 1.26.11 release metadata checked on 2026-11-29),
  # so the toolchain no longer depends only on the metadata endpoint it was downloaded from.
- pinned={'amd64':'e820ab780c273ae4a340b79d0f3c4313b74ee029aa3874792145d44b9f4f91da','arm64':'0b5183492292ada170f9b561a834863808dd02edba599e4ad0e89899330020b3'}
+ pinned={'amd64':'394baae971332f2bc783d6e2004ae57101479bd3b06ed8209a3fe3570d4ce498','arm64':'e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57'}
  assert f['sha256']==pinned[arch]
  path=Path('build/go.tgz');urllib.request.urlretrieve('https://go.dev/dl/'+f['filename'],path)
  assert hashlib.sha256(path.read_bytes()).hexdigest()==f['sha256']

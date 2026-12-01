@@ -427,7 +427,7 @@ class TunnelsManager {
         }
 
         var isTunnelConfigurationChanged = false
-        if tunnelProviderManager.tunnelConfiguration != tunnelConfiguration {
+        if isNameChanged || tunnelProviderManager.tunnelConfiguration != tunnelConfiguration {
             guard tunnelProviderManager.setTunnelConfiguration(tunnelConfiguration) else {
                 tunnel.name = oldName
                 completionHandler(.systemErrorOnModifyTunnel(systemError: PrivateTunnelStore.lastError ?? PrivateStoreError.invalidEnvelope)); return

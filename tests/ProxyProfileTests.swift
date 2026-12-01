@@ -12,6 +12,12 @@ import Foundation
             do { try body(); preconditionFailure("Accepted invalid input: " + label) }
             catch { checks += 1 }
         }
+        check(VPN013ConnectionKind.tabs.map { $0.tabTitle } == ["VLESS", "AmneziaWG", "BlackTemple"], "visible tabs")
+        for raw in ["happ", "incy"] {
+            let kind = try JSONDecoder().decode(VPN013ConnectionKind.self, from: Data(("\"" + raw + "\"").utf8))
+            check(kind.tabKind == .happ && kind.tabID == "vless", "legacy credential visible in VLESS")
+            check(kind.rawValue == raw, "retain original on-disk source")
+        }
         let key = Data((0..<32).map { UInt8($0) }).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         let uri = "vless://00000000-0000-4000-8000-000000000001@de3.example.invalid:443?type=tcp&security=reality&sni=www.example.invalid&pbk=\(key)&sid=01234567&fp=chrome&flow=xtls-rprx-vision#Germany"
         for kind in [VPN013ConnectionKind.happ, .incy, .blacktemple] {

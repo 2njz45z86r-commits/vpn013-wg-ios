@@ -19,7 +19,8 @@ final class VPN013UnifiedViewController: UITabBarController, UITabBarControllerD
     private let awg: MainViewController
     var settingsTunnelsManager: TunnelsManager? { awg.tunnelsManager }
     private let profiles = ProxyProfilesManager.shared
-    private let kinds = VPN013ConnectionKind.allCases
+    private let kinds = VPN013ConnectionKind.tabs
+    private var awgIndex: Int { kinds.firstIndex(of: .amneziawg)! }
     private var automaticObserver: NSObjectProtocol?
     private let crossObserver = CrossProtocolObserver()
     private let crossStatus = CrossProtocolStatusView()
@@ -40,11 +41,11 @@ final class VPN013UnifiedViewController: UITabBarController, UITabBarControllerD
         appearance.stackedLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: VPN013Theme.secondaryText]
         tabBar.standardAppearance = appearance
         if #available(iOS 15, *) { tabBar.scrollEdgeAppearance = appearance }
-        let symbols = ["sparkle", "network", "shield.lefthalf.filled", "circle.hexagongrid"]
+        let symbols = ["network", "shield.lefthalf.filled", "circle.hexagongrid"]
         viewControllers = kinds.enumerated().map { index, kind in
             let controller: UIViewController = kind == .amneziawg ? awg : UINavigationController(rootViewController: ProxyListViewController(kind: kind))
-            controller.tabBarItem = UITabBarItem(title: kind.title, image: UIImage(systemName: symbols[index]), tag: index)
-            controller.tabBarItem.accessibilityIdentifier = "vpn013.kind." + kind.rawValue
+            controller.tabBarItem = UITabBarItem(title: kind.tabTitle, image: UIImage(systemName: symbols[index]), tag: index)
+            controller.tabBarItem.accessibilityIdentifier = "vpn013.kind." + kind.tabID
             return controller
         }
         crossStatus.translatesAutoresizingMaskIntoConstraints = false; crossStatus.isHidden = true
@@ -60,16 +61,16 @@ final class VPN013UnifiedViewController: UITabBarController, UITabBarControllerD
                 let identity = runtime.kind.rawValue + "\n" + runtime.name + "\n" + (runtime.endpoint ?? "")
                 if self.crossIdentity != identity {
                     self.crossIdentity = identity
-                    if !self.isEditingImport, let index = self.kinds.firstIndex(of: runtime.kind) { self.selectedIndex = index }
+                    if !self.isEditingImport, let index = self.kinds.firstIndex(of: runtime.kind.tabKind) { self.selectedIndex = index }
                 }
             } else if !active { self.crossIdentity = nil }
             self.layoutCrossStatus()
         }
         let remembered = UserDefaults.standard.string(forKey: "VPN013SelectedKind")
-        selectedIndex = kinds.firstIndex(where: { $0.rawValue == remembered }) ?? 2
+        selectedIndex = remembered.flatMap(VPN013ConnectionKind.init(rawValue:)).flatMap { kinds.firstIndex(of: $0.tabKind) } ?? awgIndex
         #if targetEnvironment(simulator) && DEBUG
         let args = ProcessInfo.processInfo.arguments
-        if !args.contains("--vpn013-test-unified") { selectedIndex = 2 }
+        if !args.contains("--vpn013-test-unified") { selectedIndex = awgIndex }
         #endif
         // Restore preferences first so an existing runtime selects its actual section.
         crossObserver.start()
@@ -96,7 +97,7 @@ final class VPN013UnifiedViewController: UITabBarController, UITabBarControllerD
     override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); layoutCrossStatus() }
     private func layoutCrossStatus() {
         let width = max(1, view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right - 32)
-        let height = crossStatus.preferredHeight(width: width)
+        let height = min(crossStatus.preferredHeight(width: width), max(1, (tabBar.frame.minY - view.safeAreaInsets.top) * 0.45))
         if abs((crossHeight?.constant ?? 0) - height) > 0.5 { crossHeight?.constant = height }
         let inset: CGFloat = crossIsActive ? height + 16 : 0
         for controller in viewControllers ?? [] where abs(controller.additionalSafeAreaInsets.bottom - inset) > 0.5 { controller.additionalSafeAreaInsets.bottom = inset }
@@ -114,20 +115,20 @@ final class VPN013UnifiedViewController: UITabBarController, UITabBarControllerD
         guard let active = profiles.entries.first(where: { [.connected, .connecting, .reasserting].contains($0.status) }) else { return }
         let key = active.value.profile.id.uuidString
         guard activeIdentity != key else { return }; activeIdentity = key
-        if let index = kinds.firstIndex(of: active.value.profile.source) { selectedIndex = index }
+        if let index = kinds.firstIndex(of: active.value.profile.source.tabKind) { selectedIndex = index }
     }
     private var activeIdentity: String?
     func foreground() {
         let keepDraft = isEditingImport
         activeIdentity = nil; refresh()
-        if !keepDraft && awg.tunnelsManager?.tunnelInOperation() != nil { selectedIndex = 2 }
+        if !keepDraft && awg.tunnelsManager?.tunnelInOperation() != nil { selectedIndex = awgIndex }
     }
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
         UserDefaults.standard.set(kinds[selectedIndex].rawValue, forKey: "VPN013SelectedKind")
     }
     func importConnection(kind: VPN013ConnectionKind, text: String?) {
         loadViewIfNeeded()
-        guard presentedViewController == nil, let index = kinds.firstIndex(of: kind) else { return }
+        guard presentedViewController == nil, let index = kinds.firstIndex(of: kind.tabKind) else { return }
         selectedIndex = index
         UserDefaults.standard.set(kind.rawValue, forKey: "VPN013SelectedKind")
         if kind == .amneziawg {
@@ -171,36 +172,36 @@ final class VPN013UnifiedViewController: UITabBarController, UITabBarControllerD
                     let name = parts[parts.count - 2].lowercased()
                     return VPN013ConnectionKind(rawValue: name)
                 }
-                if let kind = labels.first, labels.count == instructions.count, kind != .amneziawg, labels.allSatisfy({ $0 == kind }), let index = kinds.firstIndex(of: kind),
+                if let kind = labels.first, labels.count == instructions.count, kind != .amneziawg, labels.allSatisfy({ $0 == kind }), let index = kinds.firstIndex(of: kind.tabKind),
                    let navigation = viewControllers?[index] as? UINavigationController {
                     selectedIndex = index
                     let form = ProxyImportViewController(kind: kind); navigation.pushViewController(form, animated: true); form.readFile(url); return
                 }
                 let alert = UIAlertController(title: "В какой раздел добавить?", message: "Выберите приложение, для которого выпущена подписка.", preferredStyle: .alert)
                 for kind in kinds where kind != .amneziawg {
-                    alert.addAction(UIAlertAction(title: kind.title, style: .default) { [weak self] _ in
-                        guard let self = self, let index = self.kinds.firstIndex(of: kind) else { return }
+                    alert.addAction(UIAlertAction(title: kind.tabTitle, style: .default) { [weak self] _ in
+                        guard let self = self, let index = self.kinds.firstIndex(of: kind.tabKind) else { return }
                         self.selectedIndex = index
                         guard let navigation = self.selectedViewController as? UINavigationController else { return }
                         let form = ProxyImportViewController(kind: kind); navigation.pushViewController(form, animated: true); form.readFile(url)
                     })
                 }
                 alert.addAction(UIAlertAction(title: VPN013ConnectionKind.amneziawg.title, style: .default) { [weak self] _ in
-                    guard let self = self else { return }; self.selectedIndex = 2; self.awg.importFromDisposableFile(url: url)
+                    guard let self = self else { return }; self.selectedIndex = self.awgIndex; self.awg.importFromDisposableFile(url: url)
                 })
                 alert.addAction(UIAlertAction(title: "Отмена", style: .cancel)); present(alert, animated: true); return
             }
-            selectedIndex = 2; awg.importFromDisposableFile(url: url); return
+            selectedIndex = awgIndex; awg.importFromDisposableFile(url: url); return
         }
         if url.pathExtension.lowercased() == "conf" || Self.looksLikeWireGuard(url) {
-            selectedIndex = 2; awg.importFromDisposableFile(url: url); return
+            selectedIndex = awgIndex; awg.importFromDisposableFile(url: url); return
         }
         guard kinds[selectedIndex] != .amneziawg,
               let navigation = selectedViewController as? UINavigationController else {
             let alert = UIAlertController(title: "В какой раздел добавить?", message: "Для VLESS или JSON выберите приложение, из которого получена конфигурация.", preferredStyle: .alert)
             for kind in kinds where kind != .amneziawg {
-                alert.addAction(UIAlertAction(title: kind.title, style: .default) { [weak self] _ in
-                    guard let self = self, let index = self.kinds.firstIndex(of: kind) else { return }
+                alert.addAction(UIAlertAction(title: kind.tabTitle, style: .default) { [weak self] _ in
+                    guard let self = self, let index = self.kinds.firstIndex(of: kind.tabKind) else { return }
                     self.selectedIndex = index; self.importFile(url)
                 })
             }
@@ -226,16 +227,24 @@ enum VPN013SettingsPresentation {
 /// changes the selected profiles. Opening the picker never applies a rule.
 final class ProxyRoutingProfilesViewController: UITableViewController {
     private let kind: VPN013ConnectionKind?
+    private let forDeletion: Bool
+    private var removing = false
     private var selected = Set<UUID>()
     private let selectAll = UIButton(type: .system)
     private var nextButton: UIBarButtonItem!
     private var entries: [ProxyProfilesManager.Entry] {
-        ProxyProfilesManager.shared.entries.filter { kind == nil || $0.value.profile.source == kind }
+        ProxyProfilesManager.shared.entries.filter { entry in
+            (kind == nil || entry.value.profile.source.tabKind == kind?.tabKind) && (!forDeletion || !entry.inOperation)
+        }
     }
-    init(kind: VPN013ConnectionKind?) { self.kind = kind; super.init(style: .insetGrouped) }
+    init(kind: VPN013ConnectionKind?, forDeletion: Bool = false) {
+        self.kind = kind
+        self.forDeletion = forDeletion
+        super.init(style: .insetGrouped)
+    }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() {
-        super.viewDidLoad(); title = "Маршрутизация"
+        super.viewDidLoad(); title = forDeletion ? "Удалить профили" : "Маршрутизация"
         tableView.backgroundColor = VPN013Theme.background
         nextButton = UIBarButtonItem(title: "Далее", style: .done, target: self, action: #selector(nextTapped))
         nextButton.accessibilityIdentifier = "vpn013.routing.next"; navigationItem.rightBarButtonItem = nextButton
@@ -256,8 +265,9 @@ final class ProxyRoutingProfilesViewController: UITableViewController {
     private func refreshSelection() {
         selectAll.setTitle(!entries.isEmpty && selected.count == entries.count ? "Снять выбор" : "Выбрать все", for: .normal)
         selectAll.isEnabled = !entries.isEmpty; nextButton.isEnabled = !selected.isEmpty
-        nextButton.title = selected.isEmpty ? "Далее" : "Далее (\(selected.count))"
-        navigationItem.prompt = (kind?.title ?? "Серверы") + " · Выбрано: \(selected.count)"
+        let action = forDeletion ? "Удалить" : "Далее"
+        nextButton.title = selected.isEmpty ? action : "\(action) (\(selected.count))"
+        navigationItem.prompt = (kind?.tabTitle ?? "Серверы") + " · Выбрано: \(selected.count)"
     }
     @objc private func selectAllTapped() {
         selected = !entries.isEmpty && selected.count == entries.count ? [] : Set(entries.map { $0.value.profile.id })
@@ -265,11 +275,48 @@ final class ProxyRoutingProfilesViewController: UITableViewController {
     }
     @objc private func nextTapped() {
         let targets = entries.filter { selected.contains($0.value.profile.id) }; guard !targets.isEmpty else { return }
-        navigationController?.pushViewController(ProxyRoutingViewController(entries: targets), animated: true)
+        guard forDeletion else {
+            navigationController?.pushViewController(ProxyRoutingViewController(entries: targets), animated: true)
+            return
+        }
+        let confirm = UIAlertController(title: "Удалить профили (\(targets.count))?", message: "Выбранные профили будут удалены с этого iPhone.", preferredStyle: .alert)
+        confirm.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        confirm.addAction(UIAlertAction(title: "Удалить", style: .destructive) { [weak self] _ in
+            self?.removeProfiles(targets.map { $0.value.profile.id })
+        })
+        present(confirm, animated: true)
+    }
+    private func removeProfiles(_ ids: [UUID]) {
+        guard !removing else { return }
+        removing = true
+        view.isUserInteractionEnabled = false
+        let manager = ProxyProfilesManager.shared
+        var pending = ids[...]
+        func finish(_ error: Error?) {
+            removing = false
+            view.isUserInteractionEnabled = true
+            selected.formIntersection(entries.map { $0.value.profile.id })
+            refreshSelection()
+            tableView.reloadData()
+            if let error = error { proxyError(error, from: self) }
+            else { navigationController?.popViewController(animated: true) }
+        }
+        func next() {
+            while let id = pending.popFirst() {
+                guard let entry = manager.entries.first(where: { $0.value.profile.id == id }) else { continue }
+                manager.remove(entry) { error in
+                    if let error = error { finish(error) } else { next() }
+                }
+                return
+            }
+            finish(nil)
+        }
+        next()
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { max(1, entries.count) }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        "Отметьте нужные серверы и нажмите «Далее». Один набор правил применяется только к выбранным серверам после сохранения. Пока ничего не выбрано, маршруты остаются прежними."
+        if forDeletion { return "Выберите профили для удаления с iPhone. Здесь доступны отключённые профили." }
+        return "Отметьте нужные серверы и нажмите «Далее». Один набор правил применяется только к выбранным серверам после сохранения. Пока ничего не выбрано, маршруты остаются прежними."
     }
     override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
@@ -277,7 +324,7 @@ final class ProxyRoutingProfilesViewController: UITableViewController {
         cell.textLabel?.numberOfLines = 0; cell.detailTextLabel?.textColor = VPN013Theme.secondaryText
         guard !entries.isEmpty else { cell.textLabel?.text = "Сначала добавьте конфигурацию"; cell.selectionStyle = .none; return cell }
         let entry = entries[path.row]
-        cell.textLabel?.text = entry.value.profile.name; cell.detailTextLabel?.text = entry.value.profile.source.title
+        cell.textLabel?.text = entry.value.profile.name; cell.detailTextLabel?.text = entry.value.profile.source.tabTitle
         let checked = selected.contains(entry.value.profile.id)
         cell.accessoryType = checked ? .checkmark : .none
         cell.accessibilityIdentifier = "vpn013.routing.server." + entry.value.profile.id.uuidString
@@ -507,7 +554,7 @@ final class ProxyListViewController: UITableViewController {
     private let checkPingButton = UIButton(type: .system)
     private let pingExplanation = proxyLabel(ProxyListViewController.pingIdleText, style: .footnote)
     private static let pingIdleText = "Пинг адресов по текущему сетевому маршруту. Без переключения VPN. Ответ не подтверждает работу VPN; сервер может блокировать пинг."
-    private var rows: [ProxyProfilesManager.Entry] { manager.entries.filter { $0.value.profile.source == kind } }
+    private var rows: [ProxyProfilesManager.Entry] { manager.entries.filter { $0.value.profile.source.tabKind == kind.tabKind } }
     private var panelEntry: ProxyProfilesManager.Entry? {
         if let active = rows.first(where: { $0.inOperation }) { return active }
         let remembered = UserDefaults.standard.string(forKey: "vpn013.panel.profile." + kind.rawValue)
@@ -523,7 +570,7 @@ final class ProxyListViewController: UITableViewController {
         #endif
         tableView.backgroundColor = VPN013Theme.background; tableView.separatorColor = VPN013Theme.separator
         let add = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(importTapped))
-        add.accessibilityLabel = "Добавить конфигурацию " + kind.title
+        add.accessibilityLabel = "Добавить конфигурацию " + kind.tabTitle
         add.accessibilityIdentifier = "vpn013.proxy.add"
         let invite = UIBarButtonItem(image: UIImage(systemName: "person.badge.plus"), style: .plain, target: self, action: #selector(inviteFriend))
         invite.accessibilityLabel = "Пригласить друга"; invite.accessibilityIdentifier = "vpn013.invite"
@@ -661,7 +708,7 @@ final class ProxyListViewController: UITableViewController {
     }
     @objc private func openConnectionPopup() { presentConnectionPopup(compact: false) }
     private func presentConnectionPopup(compact: Bool) {
-        let popup = VPN013ConnectionPopup(sectionTitle: kind.title, content: connectionPanel, compact: compact)
+        let popup = VPN013ConnectionPopup(sectionTitle: kind.tabTitle, content: connectionPanel, compact: compact)
         popup.onShown = { [weak self] in self?.startPanelUpdates() }
         present(popup, animated: true)
     }
@@ -719,23 +766,29 @@ final class ProxyListViewController: UITableViewController {
     #endif
     override func numberOfSections(in tableView: UITableView) -> Int { 1 }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { max(1, rows.count) }
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { rows.isEmpty ? kind.title + " · ваши подключения" : nil }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { rows.isEmpty ? kind.tabTitle + " · ваши подключения" : nil }
     override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
         guard !rows.isEmpty else { return nil }
         let header = UITableViewHeaderFooterView(reuseIdentifier: nil)
-        let title = proxyLabel(kind.title + " · \(rows.count)", style: .subheadline)
+        let title = proxyLabel(kind.tabTitle + " · \(rows.count)", style: .subheadline)
         title.font = UIFont(descriptor: title.font.fontDescriptor.withSymbolicTraits(.traitBold) ?? title.font.fontDescriptor, size: title.font.pointSize)
         title.accessibilityIdentifier = "vpn013.proxy.profile-count"
         let latency = proxyLabel("Задержка", style: .caption1); latency.textColor = VPN013Theme.secondaryText; latency.textAlignment = .right
-        let row = UIStackView(arrangedSubviews: [title, latency])
+        let select = UIButton(type: .system)
+        select.setTitle("Выбрать", for: .normal)
+        select.accessibilityIdentifier = "vpn013.profiles.select"
+        select.addAction(UIAction { [weak self] _ in
+            guard let self = self else { return }
+            self.navigationController?.pushViewController(ProxyRoutingProfilesViewController(kind: self.kind, forDeletion: true), animated: true)
+        }, for: .touchUpInside)
+        let row = UIStackView(arrangedSubviews: [title, latency, select])
         let accessibilitySize = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        let switchColumn = accessibilitySize ? 0 : UISwitch().intrinsicContentSize.width + 10
         row.axis = accessibilitySize ? .vertical : .horizontal; row.alignment = accessibilitySize ? .leading : .center; row.spacing = 12
         row.translatesAutoresizingMaskIntoConstraints = false; header.contentView.addSubview(row)
         title.setContentHuggingPriority(.defaultLow, for: .horizontal); latency.setContentHuggingPriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: header.contentView.layoutMarginsGuide.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: header.contentView.layoutMarginsGuide.trailingAnchor, constant: -switchColumn),
+            row.trailingAnchor.constraint(equalTo: header.contentView.layoutMarginsGuide.trailingAnchor),
             row.topAnchor.constraint(equalTo: header.contentView.topAnchor, constant: 10),
             row.bottomAnchor.constraint(equalTo: header.contentView.bottomAnchor, constant: -10)
         ])
@@ -875,7 +928,7 @@ final class ProxyDetailViewController: UITableViewController {
         cell.detailTextLabel?.numberOfLines = 0
         guard let entry = entry else { cell.textLabel?.text = "Профиль больше не доступен"; return cell }
         switch indexPath.row {
-        case 0: cell.textLabel?.text = entry.value.profile.source.title; cell.detailTextLabel?.text = Self.statusText(entry.status)
+        case 0: cell.textLabel?.text = entry.value.profile.source.tabTitle; cell.detailTextLabel?.text = Self.statusText(entry.status)
         case 1:
             cell.textLabel?.text = entry.inOperation ? "Выключить VPN" : "Включить VPN"
             cell.textLabel?.textColor = VPN013Theme.accent; cell.imageView?.image = UIImage(systemName: "power"); cell.imageView?.tintColor = VPN013Theme.accent

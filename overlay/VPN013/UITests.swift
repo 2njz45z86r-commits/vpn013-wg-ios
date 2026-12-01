@@ -33,7 +33,7 @@ final class AutoTunnelUITests:XCTestCase {
             XCTAssertTrue(keyboard.exists, "Tapping the service search must open the keyboard")
             search.typeText("Facebook\n")
         }
-        for kind in ["happ", "incy", "blacktemple"] {
+        for kind in ["vless", "blacktemple"] {
             let tab = app.tabBars.buttons["vpn013.kind." + kind]
             XCTAssertTrue(tab.waitForExistence(timeout: 15)); tab.tap()
             app.buttons["vpn013.proxy.add"].tap(); app.buttons["vpn013.proxy.import.check"].tap()
@@ -126,7 +126,7 @@ final class AutoTunnelUITests:XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "--vpn013-test-unified", "--vpn013-test-hold-ping-for-cancellation"]
         app.launch()
-        for kind in ["happ", "incy", "blacktemple"] {
+        for kind in ["vless", "blacktemple"] {
             let tab = app.tabBars.buttons["vpn013.kind." + kind]
             XCTAssertTrue(tab.waitForExistence(timeout: 15)); tab.tap()
             app.buttons["vpn013.proxy.add"].tap(); app.buttons["vpn013.proxy.import.check"].tap()
@@ -167,7 +167,7 @@ final class AutoTunnelUITests:XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "--vpn013-test-unified", "--vpn013-test-routing-roster"]
         app.launch()
-        for kind in ["happ", "incy", "blacktemple"] {
+        for kind in ["vless", "blacktemple"] {
             let tab = app.tabBars.buttons["vpn013.kind." + kind]
             XCTAssertTrue(tab.waitForExistence(timeout: 15)); tab.tap()
             app.buttons["vpn013.proxy.add"].tap(); app.buttons["vpn013.proxy.import.check"].tap()
@@ -219,13 +219,13 @@ final class AutoTunnelUITests:XCTestCase {
         XCTAssertTrue(app.buttons["vpn013.current-power"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["vpn013.connection-popup.ping"].exists)
         closeConnectionPopup(app)
-        for kind in ["happ", "incy", "blacktemple"] {
+        for kind in ["vless", "blacktemple"] {
             let tab = app.tabBars.buttons["vpn013.kind." + kind]
             XCTAssertTrue(tab.waitForExistence(timeout: 15)); tab.tap()
             let power = app.buttons["vpn013.proxy.current.power"]
             let ping = app.buttons["vpn013.proxy.current.ping"]
             XCTAssertFalse(power.isHittable, "Connection controls start inside the popup")
-            openConnectionPopup(app, title: kind == "happ" ? "Happ" : kind == "incy" ? "INCY" : "BlackTemple")
+            openConnectionPopup(app, title: kind == "vless" ? "VLESS" : "BlackTemple")
             XCTAssertTrue(power.waitForExistence(timeout: 8)); XCTAssertFalse(power.isEnabled)
             XCTAssertTrue(ping.exists); XCTAssertFalse(ping.isEnabled)
             closeConnectionPopup(app)
@@ -236,7 +236,7 @@ final class AutoTunnelUITests:XCTestCase {
             XCTAssertTrue(app.alerts["Серверов: 1"].waitForExistence(timeout: 5))
             app.alerts.buttons["Добавить"].tap()
             XCTAssertTrue(app.tables.cells.staticTexts["Demo server"].waitForExistence(timeout: 8))
-            openConnectionPopup(app, title: kind == "happ" ? "Happ" : kind == "incy" ? "INCY" : "BlackTemple")
+            openConnectionPopup(app, title: kind == "vless" ? "VLESS" : "BlackTemple")
             XCTAssertTrue(power.isEnabled); XCTAssertTrue(ping.isEnabled)
             XCTAssertEqual(app.staticTexts["vpn013.proxy.current.name"].label, "Demo server")
             XCTAssertEqual(app.staticTexts["vpn013.proxy.current.status"].label, "Не подключено")
@@ -267,7 +267,7 @@ final class AutoTunnelUITests:XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "--vpn013-test-unified"]
         app.launch()
-        for kind in ["happ", "incy", "blacktemple"] {
+        for kind in ["vless", "blacktemple"] {
             let tab = app.tabBars.buttons["vpn013.kind." + kind]
             XCTAssertTrue(tab.waitForExistence(timeout: 15)); tab.tap()
             let settings = app.buttons["vpn013.settings"]
@@ -296,7 +296,7 @@ final class AutoTunnelUITests:XCTestCase {
         app.launch()
         let preview = app.alerts["Серверов: 1"]
         XCTAssertTrue(preview.waitForExistence(timeout: 20))
-        XCTAssertTrue(preview.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "INCY")).firstMatch.exists)
+        XCTAssertTrue(preview.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "VLESS")).firstMatch.exists)
         preview.buttons["Добавить"].tap()
         XCTAssertTrue(app.tables.cells.staticTexts["Example"].waitForExistence(timeout: 20))
 
@@ -334,7 +334,7 @@ final class AutoTunnelUITests:XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "--vpn013-test-unified"]
         app.launch()
-        for kind in ["happ", "incy", "blacktemple"] {
+        for kind in ["vless", "blacktemple"] {
             let tab = app.tabBars.buttons["vpn013.kind." + kind]
             XCTAssertTrue(tab.waitForExistence(timeout: 15)); tab.tap()
             let invite = app.buttons["vpn013.invite"]
@@ -1147,7 +1147,7 @@ final class AutoTunnelUITests:XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "--vpn013-test-unified"]
         app.launch()
-        for kind in ["happ", "incy", "blacktemple"] {
+        for kind in ["vless", "blacktemple"] {
             let tab = app.tabBars.buttons["vpn013.kind." + kind]
             XCTAssertTrue(tab.waitForExistence(timeout: 15)); tab.tap()
             XCTAssertTrue(app.tables.cells.staticTexts["Добавить конфигурацию"].waitForExistence(timeout: 8))
@@ -1173,7 +1173,7 @@ final class AutoTunnelUITests:XCTestCase {
             XCTAssertTrue(app.alerts["Серверов: 1"].waitForExistence(timeout: 5))
             app.alerts.buttons["Добавить"].tap()
             XCTAssertTrue(app.tables.cells.staticTexts["Demo server"].waitForExistence(timeout: 8))
-            XCTAssertEqual(tab.label, kind == "happ" ? "Happ" : kind == "incy" ? "INCY" : "BlackTemple", "Loading a section must not rename its protocol tab to VPN013")
+            XCTAssertEqual(tab.label, kind == "vless" ? "VLESS" : "BlackTemple", "Loading a section must not rename its protocol tab to VPN013")
             capture("unified-" + kind + "-imported-synthetic")
         }
         app.tabBars.buttons["vpn013.kind.amneziawg"].tap()
@@ -1184,7 +1184,7 @@ final class AutoTunnelUITests:XCTestCase {
     func testUnifiedInvalidImportKeepsProfiles() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "--vpn013-test-unified"]
-        app.launch(); app.tabBars.buttons["vpn013.kind.happ"].tap(); app.buttons["vpn013.proxy.add"].tap()
+        app.launch(); app.tabBars.buttons["vpn013.kind.vless"].tap(); app.buttons["vpn013.proxy.add"].tap()
         let input = app.textViews["vpn013.proxy.import.text"]
         XCTAssertTrue(input.waitForExistence(timeout: 8)); input.tap()
         input.press(forDuration: 1)
@@ -1198,7 +1198,7 @@ final class AutoTunnelUITests:XCTestCase {
     func testUnifiedRoutingPersistsTypedPolicy() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "--vpn013-test-unified"]
-        app.launch(); app.tabBars.buttons["vpn013.kind.incy"].tap(); app.buttons["vpn013.proxy.add"].tap()
+        app.launch(); app.tabBars.buttons["vpn013.kind.vless"].tap(); app.buttons["vpn013.proxy.add"].tap()
         app.buttons["vpn013.proxy.import.check"].tap(); app.alerts.buttons["Добавить"].tap()
         let row = app.tables.cells.containing(.staticText, identifier: "Demo server").firstMatch; XCTAssertTrue(row.waitForExistence(timeout: 8)); row.staticTexts["Demo server"].press(forDuration: 2.5)
         XCTAssertTrue(app.tables.cells.staticTexts["Маршрутизация"].waitForExistence(timeout: 5)); app.tables.cells.staticTexts["Маршрутизация"].tap()
@@ -1224,14 +1224,14 @@ final class AutoTunnelUITests:XCTestCase {
         let app = XCUIApplication()
         let arguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "--vpn013-test-unified", "--vpn013-test-automatic"]
         app.launchArguments = arguments + ["--vpn013-test-auto-reset"]
-        app.launch(); app.tabBars.buttons["vpn013.kind.happ"].tap()
+        app.launch(); app.tabBars.buttons["vpn013.kind.vless"].tap()
         let toggle = app.buttons["vpn013.automatic-mode"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10)); XCTAssertEqual(toggle.value as? String, "1")
         XCTAssertLessThanOrEqual(toggle.frame.height, 44); XCTAssertLessThanOrEqual(toggle.frame.width, 44)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label == %@", "Лучший ответ при запуске, сравнение каждые 5 минут. Если раздел не работает — другие загруженные конфигурации. Выключите для ручного выбора.")).firstMatch.exists)
         capture("automatic-default-on-happ-empty-no-vpn-synthetic")
         toggle.tap(); XCTAssertEqual(toggle.value as? String, "0")
-        for kind in ["incy", "blacktemple", "amneziawg"] {
+        for kind in ["blacktemple", "amneziawg"] {
             app.tabBars.buttons["vpn013.kind." + kind].tap()
             let shared = app.buttons["vpn013.automatic-mode"]
             XCTAssertTrue(shared.waitForExistence(timeout: 6)); XCTAssertEqual(shared.value as? String, "0")
@@ -1248,21 +1248,33 @@ final class AutoTunnelUITests:XCTestCase {
     func testFullJSONImportsVisibleRosterWithoutBackupDuplicates() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "--vpn013-test-unified", "--vpn013-test-unified-json"]
-        app.launch(); app.tabBars.buttons["vpn013.kind.happ"].tap(); app.buttons["vpn013.proxy.add"].tap()
+        app.launch(); app.tabBars.buttons["vpn013.kind.vless"].tap(); app.buttons["vpn013.proxy.add"].tap()
         app.buttons["vpn013.proxy.import.check"].tap()
         XCTAssertTrue(app.alerts["Серверов: 3"].waitForExistence(timeout: 8))
         capture("full-json-three-visible-servers-without-backup-copies-synthetic")
         app.alerts.buttons["Добавить"].tap()
         for index in 0..<3 { XCTAssertTrue(app.tables.cells.staticTexts["Country \(index)"].waitForExistence(timeout: 8)) }
         XCTAssertFalse(app.tables.cells.staticTexts["node3.example.invalid"].exists)
-        app.tabBars.buttons["vpn013.kind.incy"].tap()
+        app.buttons["vpn013.profiles.select"].tap()
+        app.tables.cells.containing(.staticText, identifier: "Country 0").firstMatch.tap()
+        app.tables.cells.containing(.staticText, identifier: "Country 2").firstMatch.tap()
+        app.navigationBars.buttons["Удалить (2)"].tap()
+        app.alerts.buttons["Отмена"].tap()
+        XCTAssertTrue(app.tables.cells.staticTexts["Country 0"].exists)
+        app.navigationBars.buttons["Удалить (2)"].tap()
+        app.alerts.buttons["Удалить"].tap()
+        XCTAssertTrue(app.tables.cells.staticTexts["Country 1"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.tables.cells.staticTexts["Country 0"].exists)
+        XCTAssertFalse(app.tables.cells.staticTexts["Country 2"].exists)
+        XCTAssertFalse(app.tabBars.buttons["vpn013.kind.incy"].exists)
+        app.tabBars.buttons["vpn013.kind.blacktemple"].tap()
         XCTAssertFalse(app.tables.cells.staticTexts["Country 0"].exists)
     }
 
     func testProxySubscriptionRosterRestoresDeletedAndPreservesOtherSources() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "--vpn013-test-unified", "--vpn013-test-subscription-roster"]
-        app.launch(); app.tabBars.buttons["vpn013.kind.happ"].tap()
+        app.launch(); app.tabBars.buttons["vpn013.kind.vless"].tap()
         let fixture = app.buttons["vpn013.subscription.fixture"]
         XCTAssertTrue(fixture.waitForExistence(timeout: 10)); fixture.tap()
         XCTAssertTrue(app.alerts["Проверка подписок пройдена"].waitForExistence(timeout: 25))
@@ -1272,7 +1284,7 @@ final class AutoTunnelUITests:XCTestCase {
     func testProxyMissingRuntimeNeverDisplaysAutomaticSeedAsCurrentServer() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "--vpn013-test-unified", "--vpn013-test-proxy-connected-missing"]
-        app.launch(); app.tabBars.buttons["vpn013.kind.happ"].tap(); app.buttons["vpn013.proxy.add"].tap()
+        app.launch(); app.tabBars.buttons["vpn013.kind.vless"].tap(); app.buttons["vpn013.proxy.add"].tap()
         app.buttons["vpn013.proxy.import.check"].tap(); app.alerts.buttons["Добавить"].tap()
         let row = app.tables.cells.containing(.staticText, identifier: "Demo server").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8)); row.staticTexts["Demo server"].press(forDuration: 2.5)
@@ -1290,11 +1302,11 @@ final class AutoTunnelUITests:XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU", "--vpn013-test-count", "2", "--vpn013-test-unified", "--vpn013-test-cross-runtime", "--vpn013-test-auto-reset"]
         app.launch()
         XCTAssertTrue(app.staticTexts["vpn013.cross.kind"].waitForExistence(timeout: 20))
-        XCTAssertEqual(app.staticTexts["vpn013.cross.kind"].label, "Общее Авто · Happ")
-        XCTAssertTrue(app.tabBars.buttons["Happ"].isSelected)
+        XCTAssertEqual(app.staticTexts["vpn013.cross.kind"].label, "Общее Авто · VLESS")
+        XCTAssertTrue(app.tabBars.buttons["VLESS"].isSelected)
         XCTAssertTrue(app.staticTexts["vpn013.cross.current"].label.contains("reserve.example.invalid:443"))
         XCTAssertTrue(app.staticTexts["vpn013.cross.current"].label.contains("Тестовые данные"))
-        for kind in ["INCY", "AmneziaWG", "BlackTemple", "Happ"] {
+        for kind in ["AmneziaWG", "BlackTemple", "VLESS"] {
             app.tabBars.buttons[kind].tap()
             XCTAssertTrue(app.buttons["vpn013.cross.stop"].isHittable)
         }

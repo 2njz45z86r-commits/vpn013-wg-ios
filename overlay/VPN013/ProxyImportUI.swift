@@ -82,7 +82,7 @@ final class ProxyImportViewController: UIViewController, UIDocumentPickerDelegat
         let action = pendingFileAction; pendingFileAction = nil; action?()
     }
     override func viewDidLoad() {
-        super.viewDidLoad(); title = "Добавить · " + kind.title; view.backgroundColor = VPN013Theme.background
+        super.viewDidLoad(); title = "Добавить · " + kind.tabTitle; view.backgroundColor = VPN013Theme.background
         let settings = UIBarButtonItem(image: UIImage(systemName: "gearshape"), style: .plain, target: self, action: #selector(openSettings))
         settings.accessibilityLabel = "Настройки"; settings.accessibilityIdentifier = "vpn013.settings"
         navigationItem.rightBarButtonItem = settings
@@ -267,7 +267,7 @@ final class ProxyImportViewController: UIViewController, UIDocumentPickerDelegat
     private func showPreview(_ values: [ProxyProfile], subscriptionURL: URL?) {
             let names = values.prefix(8).map { $0.name }.joined(separator: "\n")
             let note = subscriptionURL == nil ? "" : "\nИсточник будет сохранён защищённо. Потяните список вниз для обновления серверов этой подписки."
-            let alert = UIAlertController(title: "Серверов: \(values.count)", message: names + (values.count > 8 ? "\n…" : "") + "\n\nДобавить в раздел \(kind.title)?" + note, preferredStyle: .alert)
+            let alert = UIAlertController(title: "Серверов: \(values.count)", message: names + (values.count > 8 ? "\n…" : "") + "\n\nДобавить в раздел \(kind.tabTitle)?" + note, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Добавить", style: .default) { [weak self] _ in
                 guard let self = self else { return }; self.busy(true)
                 let done: (Error?) -> Void = { [weak self] error in

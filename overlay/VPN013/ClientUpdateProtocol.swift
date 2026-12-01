@@ -19,8 +19,24 @@ enum ClientUpdateError: LocalizedError {
 }
 
 enum ClientUpdateProtocol {
+    // A previous client could commit a renamed snapshot while keeping the old local label.
+    static func lithuanianDefault(serverID: String, offered: String, current: String, order: String) -> String? {
+        guard serverID == "ma_ge", ["Lithuania", "Литва"].contains(offered) else { return nil }
+        for previous in ["Georgia", "Грузия"] {
+            if current == previous { return offered }
+            let prefix = previous + " · " + order.prefix(4) + "-"
+            guard current.hasPrefix(prefix) else { continue }
+            let suffix = String(current.dropFirst(prefix.count))
+            if let number = Int(suffix), number > 0, String(number) == suffix {
+                return offered + " · " + order.prefix(4) + "-" + suffix
+            }
+        }
+        return nil
+    }
     static let manifestName = "VPN013-Access"
     static let origins = ["https://connect.vpn555.shop:8443", "https://connect.vpn555.shop:8444"]
+    static let releasePath = "/client/releases/vpn013-wg/ios"
+    static let releaseCatalog = "https://vpn013.com/miniapp/releases/vpn013-wg/ios"
     static let maximumResponseBytes = 1_048_576
     // Existing profiles keep their actual mode; new ambiguous profiles require
     // a per-server explicit choice before any profile or registry mutation.
@@ -195,13 +211,13 @@ final class ClientHTTPTask: NSObject, URLSessionDataDelegate {
     private let mimeType: String
     private let acceptedStatuses: Set<Int>
     private let completion: (Result<Data, Error>) -> Void
-    init(request: URLRequest, maximumBytes: Int = ClientUpdateProtocol.maximumResponseBytes, mimeType: String = "application/json", acceptedStatuses: Set<Int> = [200], completion: @escaping (Result<Data, Error>) -> Void) {
+    init(request: URLRequest, maximumBytes: Int = ClientUpdateProtocol.maximumResponseBytes, mimeType: String = "application/json", acceptedStatuses: Set<Int> = [200], publicCatalog: Bool = false, completion: @escaping (Result<Data, Error>) -> Void) {
         self.maximumBytes = maximumBytes; self.mimeType = mimeType; self.acceptedStatuses = acceptedStatuses
         self.completion = completion
         super.init()
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 95
-        config.timeoutIntervalForResource = 100
+        config.timeoutIntervalForRequest = publicCatalog ? 8 : 95
+        config.timeoutIntervalForResource = publicCatalog ? 12 : 100
         config.httpShouldSetCookies = false
         config.urlCache = nil
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
@@ -229,8 +245,12 @@ final class ClientHTTPTask: NSObject, URLSessionDataDelegate {
     }
     func cancel() { session?.invalidateAndCancel() }
     static func request(path: String, capability: String? = nil, body: Data? = nil, originIndex: Int = 0, completion: @escaping (Result<Data, Error>) -> Void) {
-        guard ClientUpdateProtocol.origins.indices.contains(originIndex), path.hasPrefix("/client/") else { completion(.failure(ClientUpdateError.network)); return }
-        var request = URLRequest(url: URL(string: ClientUpdateProtocol.origins[originIndex] + path)!, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
+        let publicCatalog = path == ClientUpdateProtocol.releasePath
+        guard !publicCatalog || (capability == nil && body == nil) else { completion(.failure(ClientUpdateError.invalidDocument)); return }
+        let serviceURLs = ClientUpdateProtocol.origins.map { $0 + path }
+        let targets = publicCatalog ? [ClientUpdateProtocol.releaseCatalog] + serviceURLs : serviceURLs
+        guard targets.indices.contains(originIndex), path.hasPrefix("/client/"), let url = URL(string: targets[originIndex]) else { completion(.failure(ClientUpdateError.network)); return }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let capability = capability {
             guard ClientUpdateProtocol.validToken(capability) else { completion(.failure(ClientUpdateError.invalidDocument)); return }
@@ -239,10 +259,19 @@ final class ClientHTTPTask: NSObject, URLSessionDataDelegate {
             request.httpBody = body ?? Data()
             if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         }
-        _ = ClientHTTPTask(request: request) { result in
-            if case .failure(let error) = result, !(error is ClientUpdateError), originIndex + 1 < ClientUpdateProtocol.origins.count {
+        _ = ClientHTTPTask(request: request, publicCatalog: publicCatalog) { result in
+            let checked = result.flatMap { data -> Result<Data, Error> in
+                guard publicCatalog else { return .success(data) }
+                do {
+                    try JSONDecoder().decode(ClientAppRelease.self, from: data).validate()
+                    return .success(data)
+                } catch {
+                    return .failure(ClientUpdateError.invalidResponse)
+                }
+            }
+            if case .failure(let error) = checked, (publicCatalog || !(error is ClientUpdateError)), originIndex + 1 < targets.count {
                 Self.request(path: path, capability: capability, body: body, originIndex: originIndex + 1, completion: completion)
-            } else { completion(result) }
+            } else { completion(checked) }
         }
     }
 }

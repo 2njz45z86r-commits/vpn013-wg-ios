@@ -131,6 +131,8 @@ class TunnelListCell: UITableViewCell {
         accessoryType = .none
         contentView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
         let labels = UIStackView(arrangedSubviews: [nameLabel, onDemandLabel])
+        labels.setContentCompressionResistancePriority(.required, for: .vertical)
+        onDemandLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         labels.axis = .vertical
         labels.spacing = 4
         let controls = UIStackView(arrangedSubviews: [connectionTestLabel, busyIndicator, statusSwitch])
@@ -209,6 +211,7 @@ class TunnelListCell: UITableViewCell {
             reset(animated: animated)
             return
         }
+        let previousCaption = onDemandLabel.text
         let status = tunnel.status
         let isOnDemandEngaged = tunnel.isActivateOnDemandEnabled
         let isAwaitingHandshake = tunnel.handshakeState == .waiting
@@ -241,6 +244,11 @@ class TunnelListCell: UITableViewCell {
             onDemandLabel.text = (onDemandLabel.text ?? "") + " · " + tr("tunnelListCaptionOnDemand")
         }
         onDemandLabel.isHidden = onDemandLabel.text?.isEmpty ?? true
+
+        if previousCaption != onDemandLabel.text {
+            setNeedsLayout()
+            if #available(iOS 16.0, *) { contentView.invalidateIntrinsicContentSize() }
+        }
 
         let shouldShowBusyIndicator: Bool
         if isAwaitingHandshake {
