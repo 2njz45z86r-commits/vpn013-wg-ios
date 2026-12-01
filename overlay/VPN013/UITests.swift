@@ -1255,7 +1255,10 @@ final class AutoTunnelUITests:XCTestCase {
         app.alerts.buttons["Добавить"].tap()
         for index in 0..<3 { XCTAssertTrue(app.tables.cells.staticTexts["Country \(index)"].waitForExistence(timeout: 8)) }
         XCTAssertFalse(app.tables.cells.staticTexts["node3.example.invalid"].exists)
-        app.buttons["vpn013.profiles.select"].tap()
+        let roster = app.tables.otherElements["VLESS · 3"]
+        let select = roster.buttons["vpn013.profiles.select"]
+        XCTAssertTrue(select.waitForExistence(timeout: 8))
+        select.tap()
         app.tables.cells.containing(.staticText, identifier: "Country 0").firstMatch.tap()
         app.tables.cells.containing(.staticText, identifier: "Country 2").firstMatch.tap()
         app.navigationBars.buttons["Удалить (2)"].tap()
@@ -1263,7 +1266,7 @@ final class AutoTunnelUITests:XCTestCase {
         XCTAssertTrue(app.tables.cells.staticTexts["Country 0"].exists)
         app.navigationBars.buttons["Удалить (2)"].tap()
         app.alerts.buttons["Удалить"].tap()
-        XCTAssertTrue(app.buttons["vpn013.profiles.select"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.tables.otherElements["VLESS · 1"].buttons["vpn013.profiles.select"].waitForExistence(timeout: 12))
         XCTAssertTrue(app.tables.cells.staticTexts["Country 1"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.tables.cells.staticTexts["Country 0"].exists)
         XCTAssertFalse(app.tables.cells.staticTexts["Country 2"].exists)
