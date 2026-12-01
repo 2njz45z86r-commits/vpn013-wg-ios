@@ -1,0 +1,13 @@
+syntax = "proto3";
+package vpn013.panel.tuic;
+option go_package = "vpn013.local/paneltuic;main";
+message TUICClientConfig {
+  string address = 1;
+  uint32 port = 2;
+  string uuid = 3;
+  string password = 4;
+  string server_name = 5;
+  repeated string alpn = 6;
+  string congestion_control = 7;
+  string udp_relay_mode = 8;
+}

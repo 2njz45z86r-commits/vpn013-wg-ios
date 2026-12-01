@@ -49,37 +49,69 @@ class ProxyVpnService : VpnService() {
         val id = intent?.getStringExtra("profile")
         scope.launch {
             lock.withLock {
+                var stage = "Подготовка VPN"
                 try {
                     stopNative()
                     if (id == null || token != revision.get()) { activeId = null; stopSelf(); return@withLock }
                     val manager = Application.getTunnelManager()
                     Application.getBackend() // Load the single native archive before its ABI is used.
                     for (tunnel in manager.getTunnels().toList()) if (tunnel.state == Tunnel.State.UP) tunnel.setStateAsync(Tunnel.State.DOWN)
+                    stage = "Чтение сохранённых профилей"
                     val store = ProxyRegistry(ProfileRegistry.get(this@ProxyVpnService).vault)
                     val record = ProxyProfile.Section.values().flatMap { store.list(it) }.single { it.id == id }
+                    stage = "Выбор физической сети"
                     val captured = ProxySocketGate.capture(this@ProxyVpnService); gate = captured
-                    val address = captured.resolve(record.profile.host)
-                    val additional = ProxyXHTTPOptions.additionalHosts(record.profile).associateWith { captured.resolve(it) }
+                    val chosen = if (record.profile.members.isEmpty()) record.profile else {
+                        var fastest: ProxyProfile? = null
+                        var fastestTime = Long.MAX_VALUE
+                        // Three protected core instances at once bounds memory and lets every candidate compete.
+                        for (batch in record.profile.members.chunked(3)) {
+                            check(token == revision.get() && captured.current()) { "Подключение отменено" }
+                            val results = coroutineScope { batch.map { leaf ->
+                                async(Dispatchers.IO) { leaf to measureLeaf(leaf,captured) }
+                            }.awaitAll() }
+                            for ((leaf, ms) in results) if (ms != null && ms < fastestTime) {
+                                fastest = leaf
+                                fastestTime = ms
+                            }
+                        }
+                        fastest ?: error("Ни один профиль группы не передал данные")
+                    }
+                    stage = "Разрешение адреса"
+                    val address = captured.resolve(chosen.host)
+                    val additional = ProxyXHTTPOptions.additionalHosts(chosen).associateWith { captured.resolve(it) }
                     check(token == revision.get()) { "Подключение отменено" }
                     val ticket = Native.r013PrimaryBegin(); check(ticket != 0L) { "Прежнее подключение ещё завершается" }
                     try {
                         val vault = ProfileRegistry.get(this@ProxyVpnService).vault
                         val service = ServiceRoutingStore.activePlan(vault.read(), ApplicationRoutingStore.reference(record.profile.section.name, id), this@ProxyVpnService)
+                        stage = "Подготовка маршрутов"
                         val builder = Builder().setSession("VPN013").setMtu(1280)
                             .addAddress("10.13.0.2", 32).addAddress("fd13::2", 128)
                             .addRoute("::", 0).addDnsServer("1.1.1.1")
                             .setBlocking(false).apply { setUnderlyingNetworks(arrayOf(captured.network)) }
                         ProxyRouting.applyServiceRoutes(builder, service)
                         ProxyRouting.apply(this@ProxyVpnService, builder, ProxyRouting.effective(vault, record.profile.section.name, id), service)
+                        stage = "Создание интерфейса VPN"
                         val descriptor = builder.establish()
                             ?: error("Не удалось создать VPN")
                         tun = descriptor
                         check(token == revision.get() && captured.current()) { "Сеть изменилась" }
-                        check(Native.r013ProxyStart(ticket, ProxyConfiguration.tunnel(record.profile, address, additional), descriptor.fd, captured) == 0) { "Не удалось запустить подключение" }
-                        started = true; activeOwner = this@ProxyVpnService; activeId = id; lastError = null; requestedId = null
+                        stage = "Подготовка протокола"
+                        val result = Native.r013ProxyStart(ticket, ProxyConfiguration.tunnel(chosen,address,additional),descriptor.fd,captured)
+                        if (result != 0) {
+                            stage = when (result) {
+                                -2 -> "Проверка параметров протокола"
+                                -3 -> "Инициализация протокола"
+                                -4 -> "Запуск протокола"
+                                else -> "Открытие туннеля"
+                            }
+                            error("Подключение не запущено")
+                        }
+                        started = true; activeOwner = this@ProxyVpnService; activeMember = chosen.name; activeId = id; lastError = null; requestedId = null
                     } finally { Native.r013PrimaryEnd(ticket) }
                 } catch (_: Exception) {
-                    stopNative(); activeId = null; requestedId = null; lastError = "Подключение не удалось. Проверьте конфигурацию и доступность сети."; stopSelf()
+                    stopNative(); activeId = null; requestedId = null; lastError = "Подключение не удалось ($stage). Проверьте конфигурацию и доступность сети."; stopSelf()
                 }
             }
         }
@@ -93,9 +125,9 @@ class ProxyVpnService : VpnService() {
             finally { Native.r013PrimaryEnd(ticket) }
         }
         tun?.close(); tun = null; gate = null
-        if (activeOwner === this) { activeId = null; activeOwner = null }
+        if (activeOwner === this) { activeId = null; activeMember = null; activeOwner = null }
     }
-    override fun onRevoke() { revision.incrementAndGet(); scope.launch { lock.withLock { stopNative(); stopSelf() } }; super.onRevoke() }
+    override fun onRevoke() { if (prepare(this) != null) UnifiedAutoCoordinator.revoke(); revision.incrementAndGet(); scope.launch { lock.withLock { stopNative(); stopSelf() } }; super.onRevoke() }
     override fun onDestroy() {
         if (instance === this) revision.incrementAndGet()
         scope.launch {
@@ -108,6 +140,7 @@ class ProxyVpnService : VpnService() {
         @Volatile private var instance: ProxyVpnService? = null
         @Volatile private var activeOwner: ProxyVpnService? = null
         @Volatile var activeId: String? = null; private set
+        @Volatile var activeMember: String? = null; private set
         @Volatile var requestedId: String? = null; private set
         @Volatile var lastError: String? = null; private set
         private val revision = AtomicLong()
@@ -134,12 +167,15 @@ class ProxyVpnService : VpnService() {
         fun statistics(): JSONObject? = try { if (activeId == null) null else Native.r013ProxyStats()?.let(::JSONObject) } catch (_: Exception) { null }
         suspend fun measure(profile: ProxyProfile): Long? = withContext(Dispatchers.IO) {
             val captured = instance?.gate ?: return@withContext null
+            if(profile.members.isNotEmpty()) return@withContext null
+            measureLeaf(profile,captured)
+        }
+        private fun measureLeaf(profile: ProxyProfile,captured: ProxySocketGate): Long? =
             try {
                 val address = captured.resolve(profile.host)
                 val additional = ProxyXHTTPOptions.additionalHosts(profile).associateWith { captured.resolve(it) }
                 val result = Native.r013ProxyProbe(ProxyConfiguration.probe(profile, address, additional), captured)
                 if (result >= 0 && captured.current()) result else null
             } catch (_: Exception) { null }
-        }
     }
 }

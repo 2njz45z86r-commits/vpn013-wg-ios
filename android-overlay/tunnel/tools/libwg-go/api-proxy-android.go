@@ -10,7 +10,6 @@ package main
 import "C"
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net"
@@ -33,12 +32,19 @@ import (
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/stats"
-	"github.com/xtls/xray-core/infra/conf/serial"
+
 	_ "github.com/xtls/xray-core/proxy/blackhole"
 	_ "github.com/xtls/xray-core/proxy/freedom"
+	_ "github.com/xtls/xray-core/proxy/hysteria"
+	_ "github.com/xtls/xray-core/proxy/shadowsocks"
+	_ "github.com/xtls/xray-core/proxy/shadowsocks_2022"
+	_ "github.com/xtls/xray-core/proxy/trojan"
 	_ "github.com/xtls/xray-core/proxy/tun"
 	_ "github.com/xtls/xray-core/proxy/vless/outbound"
+	_ "github.com/xtls/xray-core/proxy/vmess/outbound"
 	_ "github.com/xtls/xray-core/transport/internet/grpc"
+	_ "github.com/xtls/xray-core/transport/internet/httpupgrade"
+	_ "github.com/xtls/xray-core/transport/internet/hysteria"
 	_ "github.com/xtls/xray-core/transport/internet/reality"
 	_ "github.com/xtls/xray-core/transport/internet/splithttp"
 	_ "github.com/xtls/xray-core/transport/internet/tcp"
@@ -48,30 +54,70 @@ import (
 )
 
 var r013ProxyActive atomic.Bool
-var r013ProxyProbeState struct {
-	sync.Mutex
+
+type proxyProbe struct {
 	cancel context.CancelFunc
 	route  *r013proxy.Route
 	done   chan struct{}
 }
 
+var r013ProxyProbeState = struct {
+	sync.Mutex
+	running  map[*proxyProbe]struct{}
+	draining bool
+}{running: make(map[*proxyProbe]struct{})}
+
 func r013CancelProxyProbe() bool {
 	r013ProxyProbeState.Lock()
-	cancel, route, done := r013ProxyProbeState.cancel, r013ProxyProbeState.route, r013ProxyProbeState.done
+	if r013ProxyProbeState.draining {
+		r013ProxyProbeState.Unlock()
+		return false
+	}
+	r013ProxyProbeState.draining = true
+	running := make([]*proxyProbe, 0, len(r013ProxyProbeState.running))
+	for task := range r013ProxyProbeState.running {
+		running = append(running, task)
+	}
 	r013ProxyProbeState.Unlock()
-	if cancel != nil {
-		cancel()
+	defer func() {
+		r013ProxyProbeState.Lock()
+		r013ProxyProbeState.draining = false
+		r013ProxyProbeState.Unlock()
+	}()
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	for _, task := range running {
+		task.cancel()
+		task.route.Close()
 	}
-	if route != nil {
-		route.Close()
+	for _, task := range running {
+		select {
+		case <-task.done:
+		case <-deadline.C:
+			return false
+		}
 	}
-	if done == nil {
-		return true
+	return true
+}
+
+type clientOutbound struct {
+	Protocol string
+	Settings struct {
+		Address string
+		Vnext   []struct{ Address string }
+		Servers []struct{ Address string }
 	}
-	select {
-	case <-done:
-		return true
-	case <-time.After(10 * time.Second):
+}
+
+func (o clientOutbound) numericEndpoint() bool {
+	switch o.Protocol {
+	case "vless", "vmess":
+		return len(o.Settings.Vnext) == 1 && net.ParseIP(o.Settings.Vnext[0].Address) != nil
+	case "trojan", "shadowsocks":
+		return len(o.Settings.Servers) == 1 && net.ParseIP(o.Settings.Servers[0].Address) != nil
+	case "hysteria", "tuic":
+		return net.ParseIP(o.Settings.Address) != nil
+	default:
 		return false
 	}
 }
@@ -88,16 +134,13 @@ func r013ProxyProbe(raw *C.char, gate C.longlong) (result C.longlong) {
 	}
 	var shape struct {
 		Inbounds  []json.RawMessage
-		Outbounds []struct {
-			Protocol string
-			Settings struct{ Vnext []struct{ Address string } }
-		}
+		Outbounds []clientOutbound
 	}
-	if json.Unmarshal([]byte(text), &shape) != nil || len(shape.Inbounds) != 0 || len(shape.Outbounds) != 1 || shape.Outbounds[0].Protocol != "vless" || len(shape.Outbounds[0].Settings.Vnext) != 1 || net.ParseIP(shape.Outbounds[0].Settings.Vnext[0].Address) == nil {
+	if json.Unmarshal([]byte(text), &shape) != nil || len(shape.Inbounds) != 0 || len(shape.Outbounds) != 1 || !shape.Outbounds[0].numericEndpoint() {
 		return
 	}
 	r013ProxyProbeState.Lock()
-	if r013ProxyProbeState.done != nil {
+	if r013ProxyProbeState.draining || len(r013ProxyProbeState.running) >= 3 {
 		r013ProxyProbeState.Unlock()
 		return
 	}
@@ -105,10 +148,8 @@ func r013ProxyProbe(raw *C.char, gate C.longlong) (result C.longlong) {
 	route := r013proxy.NewRoute(func(socket uintptr) bool {
 		return socket <= 0x7fffffff && C.r013_gate_prepare(C.uint64_t(gate), 1, C.int(socket)) == 1
 	})
-	done := make(chan struct{})
-	r013ProxyProbeState.cancel = cancel
-	r013ProxyProbeState.route = route
-	r013ProxyProbeState.done = done
+	task := &proxyProbe{cancel: cancel, route: route, done: make(chan struct{})}
+	r013ProxyProbeState.running[task] = struct{}{}
 	r013ProxyProbeState.Unlock()
 	var instance *core.Instance
 	defer func() {
@@ -118,16 +159,14 @@ func r013ProxyProbe(raw *C.char, gate C.longlong) (result C.longlong) {
 			_ = instance.Close()
 		}
 		r013ProxyProbeState.Lock()
-		r013ProxyProbeState.cancel = nil
-		r013ProxyProbeState.route = nil
-		r013ProxyProbeState.done = nil
-		close(done)
+		delete(r013ProxyProbeState.running, task)
+		close(task.done)
 		r013ProxyProbeState.Unlock()
 		if recover() != nil {
 			result = -1
 		}
 	}()
-	config, err := serial.LoadJSONConfig(bytes.NewReader([]byte(text)))
+	config, err := r013LoadPanelJSON([]byte(text))
 	if err != nil {
 		return
 	}
@@ -148,21 +187,29 @@ func r013ProxyProbe(raw *C.char, gate C.longlong) (result C.longlong) {
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	request, err := http.NewRequestWithContext(ctx, "GET", "https://www.gstatic.com/generate_204", nil)
-	if err != nil {
-		return
+	for _, target := range []string{"https://www.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204"} {
+		perEndpoint, end := context.WithTimeout(ctx, 4*time.Second)
+		request, err := http.NewRequestWithContext(perEndpoint, "GET", target, nil)
+		if err != nil {
+			end()
+			return
+		}
+		request.Header.Set("Cache-Control", "no-store")
+		begin := time.Now()
+		response, err := client.Do(request)
+		if err == nil {
+			response.Body.Close()
+			if response.StatusCode == http.StatusNoContent && ctx.Err() == nil {
+				end()
+				return C.longlong(time.Since(begin).Milliseconds())
+			}
+		}
+		end()
+		if ctx.Err() != nil {
+			break
+		}
 	}
-	request.Header.Set("Cache-Control", "no-store")
-	begin := time.Now()
-	response, err := client.Do(request)
-	if err != nil {
-		return
-	}
-	_ = response.Body.Close()
-	if response.StatusCode != 204 || ctx.Err() != nil {
-		return
-	}
-	return C.longlong(time.Since(begin).Milliseconds())
+	return
 }
 
 var r013Proxy struct {
@@ -196,16 +243,9 @@ func r013ProxyStart(ticket C.longlong, raw *C.char, fd C.int, gate C.longlong) (
 		Inbounds []struct {
 			Protocol string `json:"protocol"`
 		}
-		Outbounds []struct {
-			Protocol string `json:"protocol"`
-			Settings struct {
-				Vnext []struct {
-					Address string `json:"address"`
-				}
-			} `json:"settings"`
-		}
+		Outbounds []clientOutbound
 	}
-	if json.Unmarshal([]byte(text), &shape) != nil || len(shape.Inbounds) != 1 || shape.Inbounds[0].Protocol != "tun" || len(shape.Outbounds) < 1 || shape.Outbounds[0].Protocol != "vless" || len(shape.Outbounds[0].Settings.Vnext) != 1 || net.ParseIP(shape.Outbounds[0].Settings.Vnext[0].Address) == nil {
+	if json.Unmarshal([]byte(text), &shape) != nil || len(shape.Inbounds) != 1 || shape.Inbounds[0].Protocol != "tun" || len(shape.Outbounds) < 1 || !shape.Outbounds[0].numericEndpoint() {
 		return
 	}
 	duplicate, err := unix.Dup(int(fd))
@@ -239,7 +279,7 @@ func r013ProxyStart(ticket C.longlong, raw *C.char, fd C.int, gate C.longlong) (
 	if os.Setenv("XRAY_TUN_FD", strconv.Itoa(duplicate)) != nil {
 		return
 	}
-	config, err := serial.LoadJSONConfig(bytes.NewReader([]byte(text)))
+	config, err := r013LoadPanelJSON([]byte(text))
 	if err != nil {
 		result = -2
 		return

@@ -104,6 +104,7 @@ class R013HomeActivity : AppCompatActivity() {
     }
     private val qrResult = registerForActivityResult(ScanContract()) { result ->
         result.contents?.let { text ->
+            if (handlePanelSystemLink(text.trim())) return@let
             if (selectedSection != "AMNEZIAWG") {
                 val section = ProxyProfile.Section.valueOf(selectedSection)
                 launchOffline { "Добавлено профилей: ${proxyStore.importText(section, text).size}" }
@@ -308,6 +309,7 @@ class R013HomeActivity : AppCompatActivity() {
                             .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
                     } }
                     val normalized = ProxySubscription.normalizeInput(text)
+                    if (handlePanelSystemLink(normalized)) return@launch
                     if (normalized.startsWith("https://", true)) {
                         val count = OfflineChanges.apply {
                             val source = proxyStore.source(section, normalized)
@@ -339,6 +341,7 @@ class R013HomeActivity : AppCompatActivity() {
             "Создать режим Авто" to { createAuto() },
             "Импорт из файла или ZIP" to { fileResult.launch(arrayOf("*/*")) },
             "Сканировать QR-код" to { qrResult.launch(ScanOptions().setOrientationLocked(false).setBeepEnabled(false).setPrompt("Конфигурация AmneziaWG")) },
+            "Вставить ссылку панели" to { showProxyInput(ProxyProfile.Section.HAPP) },
             "Создать с нуля" to { startActivity(Intent(this, TunnelCreatorActivity::class.java)) }
         )
         items.forEach { (label, action) -> box.addView(button(label) { dialog.dismiss(); action() }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL; minimumHeight = dp(52) }) }
@@ -625,6 +628,36 @@ class R013HomeActivity : AppCompatActivity() {
                 }
             }.show()
     }
+    private fun handlePanelSystemLink(value: String): Boolean {
+        if (PanelSystemLinks.isWire(value)) {
+            lifecycleScope.launch {
+                try {
+                    val (name, config) = withContext(Dispatchers.IO) {
+                        val (label, text) = PanelSystemLinks.wire(value)
+                        label to ProfileRegistry.parse(text)
+                    }
+                    askName("Сохранить в AmneziaWG", name) { chosen ->
+                        launchOffline { registry.create(chosen, config); "Профиль добавлен в AmneziaWG" }
+                    }
+                } catch (_: Exception) { feedback("Не удалось прочитать профиль WireGuard или AmneziaWG") }
+            }
+            return true
+        }
+        if (!PanelSystemLinks.isTelegram(value)) return false
+        val link = runCatching { PanelSystemLinks.telegram(value) }.getOrNull()
+        if (link == null) { feedback("Некорректная ссылка Telegram"); return true }
+        MaterialAlertDialogBuilder(this).setTitle("Открыть прокси в Telegram?")
+            .setMessage("Этот прокси применяется к соединению Telegram. Telegram получит адрес и параметры подключения.")
+            .setNegativeButton("Отмена", null).setPositiveButton("Открыть Telegram") { _, _ ->
+                val blocked = listOf("org.telegram.messenger", "org.telegram.messenger.web").none { app ->
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(app)); true }
+                    catch (_: android.content.ActivityNotFoundException) { false }
+                    catch (_: SecurityException) { false }
+                }
+                if (blocked) feedback("Telegram не установлен")
+            }.show()
+        return true
+    }
     private fun showProxyInput(section:ProxyProfile.Section, initial:String="") {
         val input=TextInputEditText(this).apply {
             hint="Ключ или HTTPS-ссылка подписки";minLines=4;maxLines=8;setText(initial)
@@ -644,7 +677,8 @@ class R013HomeActivity : AppCompatActivity() {
                 else input.setText(value)
             }
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                val value=input.text.toString()
+                val value=input.text.toString().trim()
+                if(handlePanelSystemLink(value)) { dialog.dismiss();return@setOnClickListener }
                 if(value.isBlank()) { input.error="Вставьте ключ или ссылку";return@setOnClickListener }
                 input.error=null;input.clearFocus()
                 getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken,0)
@@ -687,7 +721,7 @@ class R013HomeActivity : AppCompatActivity() {
             }
             val labels = vertical().apply { minimumHeight = dp(48); gravity = Gravity.CENTER_VERTICAL }
             labels.addView(text(record.profile.name, 18, true))
-            val status = if (ProxyVpnService.activeId == record.id) "VPN запущен" else if (ProxyVpnService.requestedId == record.id) "Подключение…" else "VPN выключен"
+            val status = if (ProxyVpnService.activeId == record.id && record.profile.members.isNotEmpty()) "VPN запущен · " + (ProxyVpnService.activeMember ?: "") else if (ProxyVpnService.activeId == record.id) "VPN запущен" else if (ProxyVpnService.requestedId == record.id) "Подключение…" else "VPN выключен"
             labels.addView(text(status, 12).apply { setTextColor(color(R.color.r013_secondary)) })
             row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
             val measured = pings["proxy:${record.id}"]?.takeIf { it.first == record.profile.host }
@@ -713,7 +747,7 @@ class R013HomeActivity : AppCompatActivity() {
     private fun proxyDetails(record: ProxyRegistry.Record) {
         MaterialAlertDialogBuilder(this).setTitle(record.profile.name)
             .setMessage("${UnifiedAutoCoordinator.label(record.profile.section.name)}\n${record.profile.host}:${record.profile.port}\n" +
-                "Протокол: VLESS · ${record.profile.transport.uppercase()} · ${if (record.profile.security == "reality") "Reality" else record.profile.security.uppercase()}" +
+                "Протокол: ${if (record.profile.isHysteria) "Hysteria 2 · QUIC" else "${record.profile.protocol.uppercase()} · ${record.profile.transport.uppercase()}"} · ${if (record.profile.security == "reality") "Reality" else record.profile.security.uppercase()}" +
                 (if (record.profile.options["flow"] == "xtls-rprx-vision") " · Vision" else "") +
                 "\nМаскировка: ${record.profile.serverName.ifEmpty { "—" }}")
             .setPositiveButton("Маршрутизация") { _, _ -> proxyApplications(record) }

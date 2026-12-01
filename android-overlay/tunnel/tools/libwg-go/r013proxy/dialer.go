@@ -102,7 +102,25 @@ func (r *Route) dial(ctx context.Context, network, address string) (net.Conn, er
 	}
 	r.sockets[owned] = struct{}{}
 	r.mu.Unlock()
+	if network == "udp" {
+		return &internet.PacketConnWrapper{PacketConn: &connectedPacket{owned}, Dest: owned.RemoteAddr()}, nil
+	}
 	return owned, nil
+}
+
+// QUIC needs datagram boundaries. Keep Android's protected, connected UDP fd
+// and its lifetime tracking; writes can only reach the selected peer.
+type connectedPacket struct{ *ownedConn }
+
+func (c *connectedPacket) ReadFrom(buf []byte) (int, net.Addr, error) {
+	n, err := c.Read(buf)
+	return n, c.RemoteAddr(), err
+}
+func (c *connectedPacket) WriteTo(buf []byte, addr net.Addr) (int, error) {
+	if addr == nil || addr.Network() != c.RemoteAddr().Network() || addr.String() != c.RemoteAddr().String() {
+		return 0, errRoute
+	}
+	return c.Write(buf)
 }
 
 type systemDialer struct{}

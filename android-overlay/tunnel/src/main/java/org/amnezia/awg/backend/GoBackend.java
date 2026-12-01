@@ -63,6 +63,11 @@ public final class GoBackend implements Backend {
     private static final int DNS_RESOLUTION_RETRIES = 10;
     private static final String TAG = "AmneziaWG/GoBackend";
     @Nullable private static AlwaysOnCallback alwaysOnCallback;
+    @Nullable private static volatile Runnable revokedCallback;
+
+    public static void setRevokedCallback(@Nullable final Runnable callback) {
+        revokedCallback = callback;
+    }
     private static GhettoCompletableFuture<VpnService> vpnService = new GhettoCompletableFuture<>();
     private final Context context;
     @Nullable private Config currentConfig;
@@ -1128,6 +1133,8 @@ public final class GoBackend implements Backend {
 
         @Override
         public void onRevoke() {
+            final Runnable revoked = revokedCallback;
+            if (revoked != null && android.net.VpnService.prepare(this) != null) revoked.run();
             routeRetired = true;
             invalidateRouteBinding();
             if (owner != null && owner.activeService == this) owner.cancelAutomatic();

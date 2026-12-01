@@ -91,10 +91,29 @@ class ProxyRegistry(private val vault: PrivateVault) {
     private fun encode(id: String, p: ProxyProfile): JSONObject = JSONObject()
         .put("id", id).put("section", p.section.name).put("name", p.name)
         .put("host", p.host).put("port", p.port).put("user", p.userId)
-        .put("options", JSONObject(p.options))
+        .put("options", JSONObject(p.options)).also {
+            if (p.members.isNotEmpty()) {
+                it.put("autoMode",p.autoMode).put("members",org.json.JSONArray().also { a ->
+                    p.members.forEach { leaf -> a.put(encode("",leaf)) }
+                })
+            }
+            if (p.protocol != "vless") it.put("protocol",p.protocol)
+            if (p.cipher.isNotEmpty()) it.put("cipher",p.cipher)
+            if (p.secondary.isNotEmpty()) it.put("secondary",p.secondary)
+        }
 
     private fun decode(record: JSONObject): ProxyProfile {
+        if (record.has("members")) {
+            val a=record.getJSONArray("members")
+            check(a.length() in 1..64)
+            val leaves=(0 until a.length()).map { i -> a.getJSONObject(i).also { check(!it.has("members")) } }.map { decode(it) }
+            return ProxyProfile.group(record.getString("name"),record.getString("autoMode"),leaves)
+        }
         val options = record.getJSONObject("options")
+        if (record.optString("protocol", "vless") == "hysteria") return ProxyProfile.hysteria(
+            ProxyProfile.Section.valueOf(record.getString("section")), record.getString("name"), record.getString("host"),
+            record.getInt("port"), record.getString("user"), options.keys().asSequence().associateWith { options.getString(it) })
+        if (record.optString("protocol","vless") != "vless") return PanelLinks.restore(record)
         val encoded = options.keys().asSequence().map { key ->
             percent(key) + "=" + percent(options.getString(key))
         }.joinToString("&")
