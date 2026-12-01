@@ -14,3 +14,6 @@ windows/overlay/r013routing/catalog-groups.json -text
 overlay/VPN013/ServiceCatalogUI.json -text
 overlay/VPN013/ServiceCatalogRules.json -text
 overlay/VPN013/ServiceCatalogGroups.json -text
+
+windows/client-dependencies/go.mod text eol=lf
+windows/client-dependencies/go.sum text eol=lf

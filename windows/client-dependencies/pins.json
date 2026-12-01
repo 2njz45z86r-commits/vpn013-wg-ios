@@ -1,0 +1,61 @@
+{
+  "before": {
+    "go.mod": "437c15c63f9b9ae15a371143da5bf1a6efe95cd86df2ee433ee224bdd82e7ccd",
+    "go.sum": "d2d89f89e1fbc4b00fb4dedbb78e03579e22085da17170ae530426450d500d66"
+  },
+  "after": {
+    "go.mod": "b62d19fce21ec2c362ccb19b9227f60db7adfb350520d71be27e596099628a60",
+    "go.sum": "d92d0dabeb958f06478e62b570f4577d91f9fa57f70e883dd0570344162a2796"
+  },
+  "modules": [
+    {
+      "path": "golang.org/x/crypto",
+      "old": "v0.54.0",
+      "oldSum": "h1:YLIA59K4fiNzHzjnZt2tUJQjQtUWfWbeHBqKtk3eScw=",
+      "new": "v0.59.0",
+      "newSum": "h1:xS2jhqYbzNrpvkWP2YTDf4TJwBy3ykR03i8vFDxEc7c="
+    },
+    {
+      "path": "golang.org/x/mod",
+      "old": "v0.37.0",
+      "oldSum": "h1:vF1DjpVEshcIqoEaauuHebaLk1O1forxjxBaVn884JQ=",
+      "new": "v0.42.0",
+      "newSum": "h1:ICeL3t2L30ljSPHHxDnR4fqVcBt/zR2zJAb9juavmQg="
+    },
+    {
+      "path": "golang.org/x/net",
+      "old": "v0.57.0",
+      "oldSum": "h1:K5+3DljvIuDG9/Jv9rvyMywYNFCQ9RSUY6OOTTkT+tE=",
+      "new": "v0.62.0",
+      "newSum": "h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY="
+    },
+    {
+      "path": "golang.org/x/sync",
+      "old": "v0.22.0",
+      "oldSum": "h1:SZjpbeLmrCk4xhRSZFNZW5gFUeCeFgjekvI/+gfScek=",
+      "new": "v0.25.0",
+      "newSum": "h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs="
+    },
+    {
+      "path": "golang.org/x/sys",
+      "old": "v0.47.0",
+      "oldSum": "h1:o7XGOvZQCADBQQ4Y7VNq2dRWQR7JmOUW8Kxx4ZsNgWs=",
+      "new": "v0.50.0",
+      "newSum": "h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs="
+    },
+    {
+      "path": "golang.org/x/text",
+      "old": "v0.40.0",
+      "oldSum": "h1:Ub2Z6/xjgF1WrYQz2nuITOEegKFtiIy+rieRJ5lHZKs=",
+      "new": "v0.44.0",
+      "newSum": "h1:YItdp/mQNGnsmrgpcdA5yQ3bnRxCfo/Tj/iByGW9GGo="
+    },
+    {
+      "path": "golang.org/x/tools",
+      "old": "v0.47.0",
+      "oldSum": "h1:7Kn5x/d1svx/PzryTsqeoZN4TZwqeH5pGWjefhLi/1Q=",
+      "new": "v0.52.0",
+      "newSum": "h1:ryxg4U63oaUYk7uOLTF37n43f4qgtGvqV4Ioit1BaEs="
+    }
+  ]
+}

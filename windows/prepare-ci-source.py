@@ -128,7 +128,7 @@ os.environ['PYTHONUTF8']='1'
 build_script = root / 'build.bat'
 build_source = build_script.read_text(encoding='utf-8')
 old_compiler = 'https://go.dev/dl/go1.25.14.windows-amd64.zip 119044a92b3987c341cd6aebb256676dd4780d292f7b4e72a3e9976677841697'
-new_compiler = 'https://go.dev/dl/go1.26.10.windows-amd64.zip 7ecd2d7260e82c59bcbd7f1077a07cee2dea607295b858df67195a1e4e09629b'
+new_compiler = 'https://go.dev/dl/go1.26.11.windows-amd64.zip 71ae086f0137e665f855a811cc119152b6a783e0bbc1b906e709f46d80141eb0'
 assert build_source.count(old_compiler) == 1, 'Unexpected base compiler pin'
 build_source = build_source.replace(old_compiler, new_compiler)
 assert 'go1.25.14' not in build_source
@@ -168,6 +168,8 @@ for target, normalized in ui_normalized:
 subprocess.run([sys.executable, str(workspace/'windows/patch-maintained-ui.py'),
                 '--stage', str(root), '--private-root', str(workspace),
                 '--go', go_executable], check=True)
+subprocess.run([sys.executable, str(workspace / 'windows/refresh-go-dependencies.py'),
+                str(workspace), str(root), 'client-dependencies'], check=True)
 subprocess.run([sys.executable,str(workspace/'windows/stage-vless.py'),str(workspace),str(root)],check=True)
 manifest = []
 files = []

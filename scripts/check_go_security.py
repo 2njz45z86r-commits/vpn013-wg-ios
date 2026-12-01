@@ -22,7 +22,8 @@ assert root.is_dir() and (root / 'go.mod').is_file()
 env = dict(os.environ, GOTOOLCHAIN='local', GOSUMDB='sum.golang.org', GOPROXY='https://proxy.golang.org')
 try:
     version = subprocess.check_output(['go', 'version'], env=env, text=True).strip()
-    assert 'go1.26.10 ' in version
+    expected_go = 'go1.26.11' if (root / 'version/version.go').is_file() else 'go1.26.10'
+    assert version.split()[2] == expected_go
     with tempfile.TemporaryDirectory(prefix='r013-security-', dir=os.environ.get('RUNNER_TEMP')) as temporary:
         install_env = dict(env, GOBIN=temporary)
         for name in ('GOOS', 'GOARCH', 'CGO_ENABLED', 'CC', 'CXX', 'CGO_CFLAGS', 'CGO_CPPFLAGS', 'CGO_LDFLAGS', 'GOFLAGS'):

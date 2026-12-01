@@ -14,9 +14,12 @@ import sys
 workspace = Path(sys.argv[1]).resolve()
 root = Path(sys.argv[2]).resolve()
 assert root.name == 'vpn013-wg-windows' and root.is_dir()
-spec = json.loads((workspace / 'windows/dependencies/pins.json').read_text(encoding='utf-8'))
+phase = sys.argv[3] if len(sys.argv) > 3 else 'dependencies'
+assert phase in ('dependencies', 'client-dependencies')
+pins = workspace / 'windows' / phase
+spec = json.loads((pins / 'pins.json').read_text(encoding='utf-8'))
 vendor = root / 'vendor'
-backup = Path(os.environ['RUNNER_TEMP']).resolve() / 'before-go-dependency-refresh'
+backup = Path(os.environ['RUNNER_TEMP']).resolve() / ('before-go-refresh-' + phase)
 assert not backup.exists()
 
 def digest(path):
@@ -72,7 +75,7 @@ for section in sections:
 assert not replacements, 'Expected module section missing'
 (vendor / 'modules.txt').write_text(''.join(output), encoding='utf-8', newline='\n')
 for name, expected in spec['after'].items():
-    source = workspace / 'windows/dependencies' / name
+    source = pins / name
     assert digest(source) == expected
     shutil.copyfile(source, root / name)
 verified = subprocess.run(['go', 'mod', 'verify'], cwd=root, capture_output=True, text=True)

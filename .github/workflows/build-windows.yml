@@ -40,7 +40,7 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $env:GITHUB_WORKSPACE
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.11'
           cache: false
       - name: Apply public overlays and preserve exact corresponding source
         run: python windows/prepare-ci-source.py
