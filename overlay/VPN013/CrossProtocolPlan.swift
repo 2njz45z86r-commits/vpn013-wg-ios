@@ -150,14 +150,16 @@ struct CrossProtocolPlan: Codable {
             guard let proto = manager.protocolConfiguration as? NETunnelProviderProtocol,
                   proto.providerBundleIdentifier == primary.providerBundleIdentifier,
                   proto.privateEnvelope?.id != envelope.id,
-                  let value = try? proto.privatePayload(),
-                  (try? value.serviceRoutingIdentity()) == serviceIdentity,
+                  let value = try? proto.privatePayload() else { continue }
+            let candidateIdentity: Data?
+            do { candidateIdentity = try value.serviceRoutingIdentity() } catch { continue }
+            guard candidateIdentity == serviceIdentity,
                   serviceIdentity == nil || (value.proxy == nil && payload.proxy == nil),
                   let candidate = try? group(value, name: manager.localizedDescription ?? "AmneziaWG") else { continue }
-            // A manual split route carried by a proxy must also be respected
-            // when the global failover selects a different engine.
-            if let original = first.proxy?.routing, original != ProxyRoutingPolicy(), candidate.proxy?.routing != original { continue }
-            if first.proxy == nil, let route = candidate.proxy?.routing, route != ProxyRoutingPolicy() { continue }
+            // An unscoped group uses full routing. A manual split route must
+            // also match when comparing groups from different engines.
+            let initialRouting = first.proxy?.routing ?? ProxyRoutingPolicy()
+            guard initialRouting == (candidate.proxy?.routing ?? ProxyRoutingPolicy()) else { continue }
             remaining.append(candidate)
         }
         // The selected group already tried its own protocol. Prefer a different
