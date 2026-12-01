@@ -10,7 +10,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native:
-    runs-on: macos-26-intel
+    # The biometric shard runs on the same Apple Silicon architecture as the device.
+    runs-on: ${{ matrix.shard == 'coreC' && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 65
     strategy:
       fail-fast: false

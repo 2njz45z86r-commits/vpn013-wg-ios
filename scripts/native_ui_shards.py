@@ -34,7 +34,7 @@ SHARDS = ("coreA", "coreB", "coreC", "added7")
 MAX_WATCHDOG_SECONDS = 2700
 # The 56 UI method bodies and native WireGuard fixture assertions are bound
 # to exact bytes. Any change requires a new source review before release.
-UI_TEST_SOURCE_SHA256 = "cf1aafe26211a40f5090c2e31ea8d9f35d54436c124174f2b628070c53a456f1"
+UI_TEST_SOURCE_SHA256 = "2a147635baab78a11b5fa16e06b1126b804590a7518a7877ce917c107c3e79c0"
 WG_FIXTURE_SHA256 = "042857ae089e4ec98d5b2d3da4e3079c1373656429800b4cda22ddf87f568be1"
 CASE = re.compile(r"Test Case '-\[AutoTunnelUITests\.AutoTunnelUITests (test[A-Za-z0-9_]+)\]' (started|passed|failed)")
 

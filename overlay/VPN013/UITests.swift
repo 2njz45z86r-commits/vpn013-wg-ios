@@ -45,7 +45,7 @@ final class AutoTunnelUITests:XCTestCase {
             capture("catalog-" + kind + "-groups-default-off")
             only.tap(); XCTAssertEqual(only.value as? String, "1"); XCTAssertEqual(bypass.value as? String, "0")
             searchForFacebook()
-            let service = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "vpn013.services.item.", "Facebook")).firstMatch
+            let service = app.cells["vpn013.services.item.svc_31193328f8e21dfb"]
             XCTAssertTrue(service.waitForExistence(timeout: 5)); XCTAssertTrue(service.label.contains("Facebook"))
             XCTAssertTrue(service.isHittable, "Search results must remain reachable after dismissing the keyboard")
             service.tap(); XCTAssertEqual(service.value as? String, "Выбрано")
@@ -67,9 +67,10 @@ final class AutoTunnelUITests:XCTestCase {
             XCTAssertEqual(only.value as? String, "0", "Only mode must stay off after disabling bypass")
             XCTAssertEqual(bypass.value as? String, "0", "Bypass mode must switch off on the second tap")
             app.buttons["vpn013.services.save"].tap()
+            XCTAssertTrue(app.buttons["vpn013.proxy.add"].waitForExistence(timeout: 15), "Saving must return to the profile list before reopening the catalog")
             openCatalog(); only.tap()
             searchForFacebook()
-            let saved = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "vpn013.services.item.", "Facebook")).firstMatch
+            let saved = app.cells["vpn013.services.item.svc_31193328f8e21dfb"]
             XCTAssertTrue(saved.waitForExistence(timeout: 5))
             // Search filtering and UITableView reload can briefly expose a stale cell.
             // Wait for the actual searched service and its saved selection; never
