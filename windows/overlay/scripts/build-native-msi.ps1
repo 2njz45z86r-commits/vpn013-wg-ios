@@ -9,6 +9,7 @@ param(
     [Parameter(Mandatory)][string]$GitCommit
 )
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'msi-file-language.ps1')
 Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne '2njz45z86r-commits/vpn013-wg-ios' -or $GitCommit -ne $env:GITHUB_SHA) {
     throw 'Release MSI assembly requires the authorized GitHub-hosted Windows runner and its exact commit'
@@ -187,14 +188,14 @@ try {
     Assert ($upgradeRows.Count -eq 2) 'Unexpected Upgrade row count'
     foreach($record in $upgradeRows) {[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($record)}
     # VersionMin and VersionMax are Upgrade primary keys; Replace (4) handles key changes.
-    Update-Row $db 'SELECT * FROM `Upgrade` WHERE `ActionProperty`=''WIX_UPGRADE_DETECTED''' {param($r) Assert ($r.StringData(3) -eq '1.5.6') 'Unexpected original upgrade ceiling'; $r.StringData(3)=$TargetVersion} 4
+    Update-Row $db 'SELECT * FROM `Upgrade` WHERE `ActionProperty`=''WIX_UPGRADE_DETECTED''' {param($r) Assert ($r.StringData(3) -eq '1.5.6') 'Unexpected original upgrade ceiling'; Assert ($r.IntegerData(5) -eq 517) 'Unexpected original major-upgrade attributes'; $r.StringData(3)=$TargetVersion; $r.IntegerData(5)=5} 4
     Update-Row $db 'SELECT * FROM `Upgrade` WHERE `ActionProperty`=''WIX_DOWNGRADE_DETECTED''' {param($r) Assert ($r.StringData(2) -eq '1.5.6') 'Unexpected original downgrade floor'; $r.StringData(2)=$TargetVersion} 4
     foreach($id in $files.Keys) {
         $path=$payloadPaths[$id]
         $size=(Get-Item -LiteralPath $path).Length
         Assert ($size -gt 0 -and $size -lt [int]::MaxValue) "Bad file size: $id"
         $version=$installer.FileVersion($path,$false)
-        $language=$installer.FileVersion($path,$true)
+        $language=Get-MsiFileLanguage ([string]$installer.FileVersion($path,$true))
         Update-Row $db ("SELECT * FROM ``File`` WHERE ``File``='$id'") {
             param($r)
             $r.IntegerData(4)=[int]$size

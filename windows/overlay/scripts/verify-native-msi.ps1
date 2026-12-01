@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$PayloadRoot
 )
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'msi-file-language.ps1')
 Set-StrictMode -Version Latest
 function Assert([bool]$ok,[string]$why) {if(!$ok){throw $why}}
 function Hash([string]$path) {(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
@@ -124,7 +125,7 @@ try {
         $path=Join-Path $payload $id
         Assert (Test-Path -LiteralPath $path -PathType Leaf) "Missing payload: $id"
         Assert ([int64]$b[3] -eq (Get-Item -LiteralPath $path).Length) "File size mismatch: $id"
-        Assert ([string]$b[4] -eq [string]$installer.FileVersion($path,$false) -and [string]$b[5] -eq [string]$installer.FileVersion($path,$true)) "File version/language mismatch: $id"
+        Assert ([string]$b[4] -eq [string]$installer.FileVersion($path,$false) -and [string]$b[5] -eq (Get-MsiFileLanguage ([string]$installer.FileVersion($path,$true)))) "File version/language mismatch: $id"
     }
     $hashOld=MapByFirst (TableRows $old 'MsiFileHash')
     $hashNew=MapByFirst (TableRows $new 'MsiFileHash')
@@ -139,6 +140,10 @@ Same @($uOld.Keys|Sort-Object) @($uNew.Keys|Sort-Object) 'Upgrade action propert
 foreach($key in $uOld.Keys) {
     $a=@($uOld[$key]);$b=@($uNew[$key]);$idx=if($key -eq 'WIX_UPGRADE_DETECTED'){3}elseif($key -eq 'WIX_DOWNGRADE_DETECTED'){2}else{throw "Unexpected Upgrade action: $key"}
     Assert ($a[$idx] -eq '1.5.6' -and $b[$idx] -eq $manifest.targetVersion) "Upgrade version wrong: $key"
+    if ($key -eq 'WIX_UPGRADE_DETECTED') {
+        Assert ([int]$a[5] -eq 517 -and [int]$b[5] -eq 5) 'Major upgrade must exclude the current version'
+        $a[5]=$b[5]
+    }
     $a[$idx]=$b[$idx];Same $a $b "Other Upgrade fields changed: $key"
 }
 $sOld=MapByFirst (TableRows $old '_Summary')
