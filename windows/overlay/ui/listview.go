@@ -77,6 +77,9 @@ func NewListView(parent walk.Container) (*ListView, error) {
 	// SysListView32 already uses LVS_EX_DOUBLEBUFFER. Compositing its wrapper
 	// can paint the wrapper background over the child list on some systems.
 	tv.SetDoubleBuffering(false)
+	if err := tv.SetMultiSelection(true); err != nil {
+		return nil, err
+	}
 
 	model := new(ListModel)
 	model.lastObservedState = make(map[manager.Tunnel]manager.TunnelState)

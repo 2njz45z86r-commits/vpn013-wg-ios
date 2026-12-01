@@ -30,8 +30,8 @@
     },
     {
       "path": "ui/listview.go",
-      "old_sha256": "c8d7a21ced8374b81b29b691c41a6bc0c9b6d2d8c0f2c4ed85896e0641e932ec",
-      "new_sha256": "25cdcf2d09f9d37d9d049c8ac60ec3af7d774cce0cceee9895eae542f7c89678"
+      "old_sha256": "aaef685189bb538706c4c0eb60886719f996df340738e5811e3c6139bf6f1fe5",
+      "new_sha256": "2f28b1a3e07bec7ec17674cb781283579bb58f4b6278317169b6293fbcefa1ca"
     },
     {
       "path": "ui/logpage.go",
@@ -50,8 +50,8 @@
     },
     {
       "path": "ui/r013_current.go",
-      "old_sha256": "31d7571a7d9a317617550718829d7ada3fd1c9f03ae76d16b76f2b02604311c6",
-      "new_sha256": "1a11f22239d3fdc4647a05a92ab98b3e8a99fcdf934de496474ae0cdcb42538e"
+      "old_sha256": "cbe5230e42363748f4351ece388731c3bf5abddbe780a28da0f2cff389a50ad1",
+      "new_sha256": "9112d3bc7259fd450d189d756d0e562412dd2d8a461211e4be5d11f1b1fc5cc3"
     },
     {
       "path": "ui/r013_features.go",
@@ -105,8 +105,8 @@
     },
     {
       "path": "ui/tunnelspage.go",
-      "old_sha256": "14c0b16379550deb634dc056fb7024663445814d065f90a21c7a6db25280dfef",
-      "new_sha256": "115aca0f7e87e41ec796a777d10d293ea501ff99d8290c9b9cd42cd7dddad837"
+      "old_sha256": "d8551ac1b6b3682e58a552e9ef5936845ebcee78e8231676d9978102f278080d",
+      "new_sha256": "6726a46d3528fd5ce7e76ac719daa139c23eabc607866a3b16777cbac44f87df"
     },
     {
       "path": "ui/ui.go",

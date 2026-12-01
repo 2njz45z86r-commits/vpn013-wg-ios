@@ -10,6 +10,11 @@ import (
 
 // ProfileNameLess preserves native ordinary ordering while pinning managed Auto.
 func ProfileNameLess(left, right string) bool {
+	// The server-selected profile is shipped as Auto-WG.conf. The older
+	// device-managed Auto remains a separate profile.
+	if left == "Auto-WG" || right == "Auto-WG" {
+		return left == "Auto-WG" && right != "Auto-WG"
+	}
 	if left == AutoName || right == AutoName {
 		return left == AutoName && right != AutoName
 	}

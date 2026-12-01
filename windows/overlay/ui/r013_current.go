@@ -49,7 +49,13 @@ type r013CurrentCard struct {
 func addR013CurrentCard(owner *ManageTunnelsWindow) (*r013CurrentCard, error) {
 	c := &r013CurrentCard{owner: owner, refresh: make(chan struct{}, 1)}
 	var err error
-	if c.group, err = walk.NewGroupBox(owner.currentPopup); err != nil {
+	scroll, err := walk.NewScrollView(owner.currentPopup)
+	if err != nil {
+		return nil, err
+	}
+	scroll.SetScrollbars(false, true)
+	scroll.SetLayout(walk.NewVBoxLayout())
+	if c.group, err = walk.NewGroupBox(scroll); err != nil {
 		return nil, err
 	}
 	c.group.SetTitle("Текущее подключение · Не подключено")
@@ -236,7 +242,7 @@ func (c *r013CurrentCard) apply(shot r013CurrentSnapshot, revision uint64) {
 	c.powerRefreshing = false
 	title := "Текущее подключение · Не подключено"
 	if shot.active {
-		title = "Текущее подключение · " + shot.name
+		title = "Текущее подключение"
 	}
 	c.group.SetTitle(title)
 	if c.trafficOrigin.IsZero() {
@@ -245,6 +251,9 @@ func (c *r013CurrentCard) apply(shot r013CurrentSnapshot, revision uint64) {
 	identity := fmt.Sprintf("%s|%d", shot.target.Identity, revision)
 	rate := c.trafficSampler.Sample(identity, time.Since(c.trafficOrigin).Seconds(), shot.received, shot.sent)
 	detail := shot.detail
+	if shot.active {
+		detail = shot.name + "\n" + detail
+	}
 	if shot.received != nil && shot.sent != nil {
 		received, sent := "—", "—"
 		if rate != nil {

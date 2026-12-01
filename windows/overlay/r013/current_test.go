@@ -9,12 +9,12 @@ import (
 )
 
 func TestAutoFirstAndNaturalOrdinaryOrdering(t *testing.T) {
-	names := []string{"Дом", "+Первый", "Finland10", "Finland2", "0Server", AutoName, "Germany"}
+	names := []string{"Дом", "+Первый", "Finland10", "Finland2", "0Server", AutoName, "Germany", "Auto-WG"}
 	sort.SliceStable(names, func(i, j int) bool { return ProfileNameLess(names[i], names[j]) })
-	if names[0] != AutoName {
+	if names[0] != "Auto-WG" || names[1] != AutoName {
 		t.Fatal("Auto sorted after ordinary profile")
 	}
-	for i := 2; i < len(names); i++ {
+	for i := 3; i < len(names); i++ {
 		if conf.TunnelNameIsLess(names[i], names[i-1]) {
 			t.Fatal("Ordinary order changed")
 		}

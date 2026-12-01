@@ -62,6 +62,10 @@ subprocess.run([sys.executable, str(workspace / 'windows/patch-private-diagnosti
 # does not replace the order/configuration refresh action.
 tunnels_page = root / 'ui/tunnelspage.go'
 page_source = tunnels_page.read_text(encoding='utf-8')
+delete_tool = 'deleteAction.SetToolTip(l18n.Sprintf("Remove selected tunnel(s)"))'
+assert page_source.count(delete_tool) == 1
+page_source = page_source.replace(delete_tool,
+    'deleteAction.SetText("Удалить выбранные")\n\tdeleteAction.SetToolTip("Выберите профили с Ctrl или Shift и нажмите, чтобы удалить их")')
 page_field = '\tupdatesBusy            int32\n'
 assert page_source.count(page_field) == 1, 'Unexpected native page source'
 tunnels_page.write_text(page_source.replace(page_field, page_field + '\tr013Upgrade           *r013UpgradeOffer\n'), encoding='utf-8', newline='\n')
