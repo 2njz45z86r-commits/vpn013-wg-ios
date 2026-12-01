@@ -903,21 +903,21 @@ final class AutoTunnelUITests:XCTestCase {
         app.launch()
         let profile = app.tables.cells.containing(.staticText, identifier:"Личный сервер 1").firstMatch
         XCTAssertTrue(profile.waitForExistence(timeout:20))
-        // The cell may be rebuilt during list updates. Resolve the uniquely
-        // named switch directly so a stale cell snapshot cannot supply an
-        // invalid activation point while still keeping a real tap and checks.
+        // A short tap on the profile name is a normal way to connect. The native
+        // switch value independently confirms the same profile changed state.
         let manualSwitch = app.switches["Личный сервер 1"]
         XCTAssertTrue(manualSwitch.waitForExistence(timeout:20))
-        let readyToConnect = XCTNSPredicateExpectation(predicate: NSPredicate(format:"hittable == true AND enabled == true AND value == '0'"), object: manualSwitch)
-        XCTAssertEqual(XCTWaiter.wait(for:[readyToConnect], timeout:20), .completed, "The synthetic switch must be ready and off before activation")
-        manualSwitch.tap()
-        // A simulator system banner (for example an Apple Intelligence notice)
-        // can swallow the first tap. Retry only when the switch is still off and
-        // hittable; an app that fails to connect still fails the wait below.
+        XCTAssertTrue(manualSwitch.isEnabled)
+        XCTAssertEqual(manualSwitch.value as? String, "0")
+        let name = profile.staticTexts["Личный сервер 1"]
+        let readyToConnect = XCTNSPredicateExpectation(predicate: NSPredicate(format:"hittable == true"), object: name)
+        XCTAssertEqual(XCTWaiter.wait(for:[readyToConnect], timeout:20), .completed)
+        name.tap()
+        // A system notice can consume the first tap. Retry only while still off.
         let firstTap = XCTNSPredicateExpectation(predicate: NSPredicate(format:"value == '1'"), object: manualSwitch)
         if XCTWaiter.wait(for:[firstTap], timeout:8) != .completed,
-           (manualSwitch.value as? String) == "0", manualSwitch.isHittable {
-            manualSwitch.tap()
+           (manualSwitch.value as? String) == "0", name.isHittable {
+            name.tap()
         }
         let connected = XCTNSPredicateExpectation(predicate: NSPredicate(format:"value == '1'"), object: manualSwitch)
         let connectedResult = XCTWaiter.wait(for:[connected], timeout:20)

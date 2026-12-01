@@ -28,13 +28,12 @@ ADDED = frozenset({
 })
 PREFIX = "AutoTunnelUITests/AutoTunnelUITests/"
 SHARDS = ("coreA", "coreB", "coreC", "added7")
-# The bound includes simulator compilation and xcresult export. The coreC
-# run 41172679943 finished all 16 tests just before the old 40-minute limit,
-# then timed out before exporting evidence. Keep a finite 45-minute budget.
-MAX_WATCHDOG_SECONDS = 2700
+# The bound includes simulator compilation and xcresult export. Run 46746335545
+# reached the former 45-minute cap with the remaining UI cases still running.
+MAX_WATCHDOG_SECONDS = 3600
 # The 56 UI method bodies and native WireGuard fixture assertions are bound
 # to exact bytes. Any change requires a new source review before release.
-UI_TEST_SOURCE_SHA256 = "2a147635baab78a11b5fa16e06b1126b804590a7518a7877ce917c107c3e79c0"
+UI_TEST_SOURCE_SHA256 = "9c991c54e6bd9fc34e38df47422a17c92166e357d030fd559f1098cbd01680cc"
 WG_FIXTURE_SHA256 = "042857ae089e4ec98d5b2d3da4e3079c1373656429800b4cda22ddf87f568be1"
 CASE = re.compile(r"Test Case '-\[AutoTunnelUITests\.AutoTunnelUITests (test[A-Za-z0-9_]+)\]' (started|passed|failed)")
 

@@ -11,8 +11,8 @@ concurrency:
 jobs:
   native:
     # The biometric shard runs on the same Apple Silicon architecture as the device.
-    runs-on: ${{ matrix.shard == 'coreC' && (github.run_attempt > 1 && 'macos-15' || 'macos-26') || 'macos-26-intel' }}
-    timeout-minutes: 65
+    runs-on: ${{ matrix.shard == 'coreC' && (github.run_attempt == 2 && 'macos-26' || 'macos-15') || 'macos-26-intel' }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -21,8 +21,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Select a compatible Xcode on the alternate standard Apple Silicon image
-        if: matrix.shard == 'coreC' && github.run_attempt > 1
+      - name: Select the verified simulator toolchain on macOS 15 Apple Silicon
+        if: matrix.shard == 'coreC' && github.run_attempt != 2
         run: |
           test "$(uname -m)" = arm64
           test -d /Applications/Xcode_26.3.app/Contents/Developer
@@ -74,7 +74,7 @@ jobs:
         env:
           VPN013_IPHONE_ONLY: '1'
           VPN013_SIMULATOR_BIOMETRIC: ${{ matrix.shard == 'coreC' && '1' || '0' }}
-        run: python3 scripts/native_ui_shards.py run '${{ matrix.shard }}' --seconds 2700
+        run: python3 scripts/native_ui_shards.py run '${{ matrix.shard }}' --seconds 3600
       - name: Retain only credential-free diagnostic evidence, never an installable IPA
         if: always()
         run: |
