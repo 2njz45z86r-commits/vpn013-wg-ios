@@ -2,9 +2,9 @@
   "schema": 1,
   "app": "vpn013-wg",
   "platform": "windows",
-  "version": "1.5.7",
-  "build": 10,
-  "downloadURL": "https://github.com/2njz45z86r-commits/vpn013-wg-ios/releases/download/windows-1.5.7/VPN013WG-1.5.7-amd64.msi",
-  "sha256": "10499a0817d107899cd2c77df84d54f7b4fef517e30c63bd5747a56c9efa7822",
-  "notes": "VPN013 для Windows x64. Добавлены импорт VLESS и подключение через отдельный сетевой интерфейс. Проверены передача TCP и UDP, а также обновление с 1.5.6 с сохранением профилей. Для обновлений используется прежняя подпись каталога VPN013. У MSI нет подписи издателя."
+  "version": "1.5.8",
+  "build": 11,
+  "downloadURL": "https://github.com/2njz45z86r-commits/vpn013-wg-ios/releases/download/windows-1.5.8/VPN013WG-1.5.8-amd64.msi",
+  "sha256": "acb768e6ac9872b17687660aee1857093b60d751c513fe58f10b1cf510277d88",
+  "notes": "VPN013 для Windows x64. Добавлены Hysteria 2, Trojan, VMess, Shadowsocks, Shadowsocks 2022 и TUIC v5. Три режима «Авто» выбирают доступное подключение в своей группе. Общий автопереход на AmneziaWG проверен при обрыве трафика. Установка поверх версии 1.5.7 сохраняет профили. У MSI нет подписи издателя."
 }
