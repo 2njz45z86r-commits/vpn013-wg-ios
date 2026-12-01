@@ -121,7 +121,7 @@ jobs:
           $env:CC='x86_64-w64-mingw32-gcc'
           $env:R013_CI_WINTUN_DLL=Join-Path $PWD 'amd64/wintun.dll'
           $env:R013_CI_CLIENT_EXE=Join-Path $PWD 'amd64/VPN013WG.exe'
-          python "$env:GITHUB_WORKSPACE/windows/release-check-hourly.py" "$env:RUNNER_TEMP/hourly-product-report" 'windows' 'service-routing-139'
+          python "$env:GITHUB_WORKSPACE/windows/release-check-hourly.py" "$env:RUNNER_TEMP/hourly-product-report" 'windows' 'panel-routing-142'
           if ($LASTEXITCODE -ne 0) {throw 'Actual hourly product acceptance failed'}
       - name: Test protocol, keys, recovery, policy and real ICMP
         working-directory: vpn013-wg-windows
@@ -199,7 +199,11 @@ jobs:
           $msi=Join-Path $PWD 'installer/dist/VPN013WG-1.5.8-amd64.msi'
           $sourceNamed=Join-Path $env:RUNNER_TEMP 'VPN013WG-1.5.8-windows-source.zip'
           $native=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'hourly-product-report/verification.json') -Raw | ConvertFrom-Json
-          if ($native.top_level -ne 139 -or $native.fail -ne 0 -or $native.skip -ne 0) {throw 'Incomplete native service-routing inventory'}
+          if ($native.top_level -ne 142 -or $native.fail -ne 0 -or $native.skip -ne 0) {throw 'Incomplete native service-routing inventory'}
+          $auto=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'r013-panel-auto.json') -Raw | ConvertFrom-Json
+          foreach ($check in @('vlessTCPNonce','stillUpAfterPeerFailure','productionGUIAutoSwitched','obfuscatedAWGHandshake','awgUDPNonce','manualStop','noRestartAfter26s','encryptedProfilePreserved')) {
+            if ($auto.$check -ne $true) {throw "Automatic handoff evidence incomplete: $check"}
+          }
           $upgrade=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'r013-in-place-upgrade.json') -Raw | ConvertFrom-Json
           if ($upgrade.from -ne '1.5.7' -or $upgrade.to -ne '1.5.8' -or $upgrade.oldMSISHA256 -ne '10499a0817d107899cd2c77df84d54f7b4fef517e30c63bd5747a56c9efa7822' -or !$upgrade.sameUpgradeCode -or !$upgrade.singleInstalledProduct -or !$upgrade.withoutUninstall -or !$upgrade.existingDataBytesPreserved -or !$upgrade.syntheticDPAPIDecrypts) {throw 'In-place 1.5.7 upgrade evidence incomplete'}
           $scenarios=@('manual-no-stats','auto','auto-no-stats','update-offer','power','traffic','services')
@@ -213,12 +217,14 @@ jobs:
           $goEvidence=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'windows-go-provenance.json') -Raw | ConvertFrom-Json
           $encryptedReport=Join-Path $env:RUNNER_TEMP 'windows-go-findings.enc.json'
           if ($goEvidence.sourceCommit -ne $env:GITHUB_SHA -or $goEvidence.runId -ne $env:GITHUB_RUN_ID -or $goEvidence.status -ne 'pass' -or $goEvidence.all34ControlsApproved -ne $false -or $goEvidence.goModSHA256 -ne (Get-FileHash -LiteralPath 'go.mod' -Algorithm SHA256).Hash.ToLower() -or $goEvidence.goSumSHA256 -ne (Get-FileHash -LiteralPath 'go.sum' -Algorithm SHA256).Hash.ToLower() -or $goEvidence.encryptedReportSHA256 -ne (Get-FileHash -LiteralPath $encryptedReport -Algorithm SHA256).Hash.ToLower()) {throw 'Go dependency evidence differs from tested source'}
-          $provenance=[ordered]@{app='vpn013-wg';platform='windows';version='1.5.8';build=11;sourceSHA256=(Get-FileHash -LiteralPath $sourceNamed -Algorithm SHA256).Hash.ToLower();msiSHA256=(Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLower();exeSHA256=(Get-FileHash -LiteralPath 'amd64/VPN013WG.exe' -Algorithm SHA256).Hash.ToLower();runId=$env:GITHUB_RUN_ID;commit=$env:GITHUB_SHA;nativeHandshakeAndICMP=$true;installerPreservedData=$true;nativeUIScenarios=$scenarios.Count;serviceChooserChecks=8;adaptiveTrafficChecks=8;nativePowerButtonChecks=10;nativeUpdateOfferScenario=$true;inPlaceUpgradeFrom='1.5.7';upgradeSourceMSISHA256=$upgrade.oldMSISHA256;serviceWFPOnlyBypassAndCleanup=$true;nativeTopLevelTests=$native.top_level;nativeSubtests=$native.subtests;nativeTestFailures=$native.fail;nativeTestSkips=$native.skip;goModSHA256=$goEvidence.goModSHA256;goSumSHA256=$goEvidence.goSumSHA256;goModuleOnlyRecordsForPrivateReview=$goEvidence.moduleOnlyRecordsForPrivateReview;hourlyInactiveVPNComparison=$true;actualHourlyFirstDelaySeconds=30;actualHourlyIntervalSeconds=3600}
+          $provenance=[ordered]@{app='vpn013-wg';platform='windows';version='1.5.8';build=11;sourceSHA256=(Get-FileHash -LiteralPath $sourceNamed -Algorithm SHA256).Hash.ToLower();msiSHA256=(Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLower();exeSHA256=(Get-FileHash -LiteralPath 'amd64/VPN013WG.exe' -Algorithm SHA256).Hash.ToLower();runId=$env:GITHUB_RUN_ID;commit=$env:GITHUB_SHA;automaticProxyToAWG=$true;nativeHandshakeAndICMP=$true;installerPreservedData=$true;nativeUIScenarios=$scenarios.Count;serviceChooserChecks=8;adaptiveTrafficChecks=8;nativePowerButtonChecks=10;nativeUpdateOfferScenario=$true;inPlaceUpgradeFrom='1.5.7';upgradeSourceMSISHA256=$upgrade.oldMSISHA256;serviceWFPOnlyBypassAndCleanup=$true;nativeTopLevelTests=$native.top_level;nativeSubtests=$native.subtests;nativeTestFailures=$native.fail;nativeTestSkips=$native.skip;goModSHA256=$goEvidence.goModSHA256;goSumSHA256=$goEvidence.goSumSHA256;goModuleOnlyRecordsForPrivateReview=$goEvidence.moduleOnlyRecordsForPrivateReview;hourlyInactiveVPNComparison=$true;actualHourlyFirstDelaySeconds=30;actualHourlyIntervalSeconds=3600}
           $provenance | ConvertTo-Json | Set-Content -LiteralPath 'installer/dist/windows-build-provenance.json' -Encoding utf8
           $notes=@'
           VPN013 Windows x64 1.5.8 (build 11).
 
-          The disposable Windows runner tests an in-place upgrade from the exact released 1.5.7 MSI, preservation of existing data and synthetic protected data, native AWG traffic, repair and uninstall. The service-routing inventory requires all 139 top-level tests with no failures or skips, including actual WFP ONLY/BYPASS and cleanup. Seven native UI scenarios include the service chooser and adaptive traffic display; captures are retained for review.
+          The disposable Windows runner tests an in-place upgrade from the exact released 1.5.7 MSI, preservation of existing data and synthetic protected data, native AWG traffic, repair and uninstall. The service-routing inventory requires all 142 top-level tests with no failures or skips, including actual WFP ONLY/BYPASS and cleanup. Seven native UI scenarios include the service chooser and adaptive traffic display; captures are retained for review.
+
+          Imports 3x-ui subscriptions and Hysteria 2, VLESS, VMess, Trojan, Shadowsocks including 2022, TUIC v5 and native WireGuard/AmneziaWG links. The three VPN013 Auto groups keep their protocol-specific members. The installed client switched from a connected VLESS interface with failed traffic to AmneziaWG and returned a UDP challenge on the disposable runner. Manual Stop canceled further switching.
 
           Service routing supports the owner catalog for eligible full-IPv4 WireGuard profiles. Only-selected and bypass-selected modes are mutually exclusive and off by default; original profile keys and configuration remain unchanged. IPv6 retains its existing policy. Domain-only catalog entries cannot be applied by this WireGuard engine, and an oversized selection is rejected before applying changes.
 

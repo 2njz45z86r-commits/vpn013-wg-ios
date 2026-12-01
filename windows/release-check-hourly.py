@@ -5,8 +5,10 @@ import json, os, subprocess, sys, time
 out = Path(sys.argv[1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 native = sys.argv[2] == 'windows'
-service_native = len(sys.argv) == 4 and sys.argv[3] == 'service-routing-139'
-catalog_traffic = len(sys.argv) == 4 and sys.argv[3] in ('catalog-traffic-122', 'service-routing-139')
+mode = sys.argv[3] if len(sys.argv) == 4 else ''
+panel_native = mode == 'panel-routing-142'
+service_native = mode == 'service-routing-139' or panel_native
+catalog_traffic = mode == 'catalog-traffic-122' or service_native
 assert len(sys.argv) == 3 or catalog_traffic, 'Unknown native inventory mode'
 assert not catalog_traffic or native, 'Catalog/traffic inventory requires Windows'
 packages = ['./r013routing','./r013probe/...','./r013tun'] + (['./r013gate', './r013winudp','./r013vault','./r013prepare','./manager','./r013','./ui','github.com/amnezia-vpn/amneziawg-windows/v3/tunnel/firewall','github.com/amnezia-vpn/amneziawg-windows/v3/tunnel'] if native else [])
@@ -19,7 +21,12 @@ listed = subprocess.run(['go', 'test', '-mod=vendor', '-p=1', '-timeout=2m', '-l
 (out / 'inventory.txt').write_text(listed.stdout + listed.stderr,encoding='utf-8')
 assert listed.returncode == 0, listed.stderr
 expected = set(line.strip() for line in listed.stdout.splitlines() if line.startswith('Test'))
-assert len(expected) == (139 if service_native else 122 if catalog_traffic else 112 if native else 47), expected
+assert len(expected) == (142 if panel_native else 139 if service_native else 122 if catalog_traffic else 112 if native else 47), expected
+if panel_native:
+    assert {
+        "TestPanelRouteCompatibility", "TestPanelFallbackRequiresElevatedCaller",
+        "TestExplicitConnectionIntentOutlivesTunnel",
+    } <= expected, "Windows panel routing and stop tests missing"
 if service_native:
     required_service_tests = {
         'TestServiceMetadataDPAPIAtomicBinding', 'TestServiceMetadataRejectsInvalidWithoutReplacing',
