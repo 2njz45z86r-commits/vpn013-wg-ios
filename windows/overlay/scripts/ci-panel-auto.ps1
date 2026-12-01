@@ -35,20 +35,60 @@ function Wait-For([scriptblock]$Condition, [int]$Seconds, [string]$Failure) {
     } while ([DateTime]::UtcNow -lt $end)
     throw $Failure
 }
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$descendants = [Windows.Automation.TreeScope]::Descendants
-function Named($root, [string]$name) {
-    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name)
-    return $root.FindFirst($descendants, $condition)
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class PanelControls {
+    private delegate bool EnumCallback(IntPtr window, IntPtr state);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr root, EnumCallback callback, IntPtr state);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr FindWindow(string className,string title);
+    public static IntPtr MainWindow() {return FindWindow("VPN013 WG UI - Manage Tunnels",null);}
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr w,StringBuilder name,int n);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w,int command);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w,uint msg,IntPtr wp,IntPtr lp);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr w,uint msg,IntPtr wp,IntPtr lp,uint flags,uint timeout,out IntPtr result);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr w,uint msg,IntPtr wp,StringBuilder text,uint flags,uint timeout,out IntPtr result);
+    public static long Number(IntPtr w,uint msg,long wp,long lp) {
+        IntPtr result;
+        if(SendMessageTimeout(w,msg,(IntPtr)wp,(IntPtr)lp,2,1000,out result)==IntPtr.Zero) return -1;
+        return result.ToInt64();
+    }
+    private static string Text(IntPtr w,uint msg,long wp,int capacity) {
+        var text=new StringBuilder(capacity); IntPtr result;
+        return SendMessageTimeout(w,msg,(IntPtr)wp,text,2,1000,out result)!=IntPtr.Zero ? text.ToString() : "";
+    }
+    public static IntPtr Find(IntPtr root,string kind,string caption) {
+        IntPtr found=IntPtr.Zero;
+        EnumChildWindows(root,(w,s)=>{
+            if(!IsWindowVisible(w)) return true;
+            var name=new StringBuilder(160); GetClassName(w,name,name.Capacity);
+            if(!String.Equals(name.ToString(),kind,StringComparison.OrdinalIgnoreCase)) return true;
+            if(!String.IsNullOrEmpty(caption) && Text(w,0x000D,256,256)!=caption) return true;
+            found=w; return false;
+        },IntPtr.Zero);
+        return found;
+    }
+    public static bool SelectProfile(IntPtr box,string label) {
+        long count=Number(box,0x018B,0,0); // LB_GETCOUNT
+        for(int i=0;i<count && i<100;i++) {
+            long length=Number(box,0x018A,i,0); // LB_GETTEXTLEN
+            if(length<0 || length>255 || Text(box,0x0189,i,(int)length+1)!=label) continue;
+            return Number(box,0x0185,1,i)!=-1 && Number(box,0x0187,i,0)>0; // LB_SETSEL / LB_GETSEL
+        }
+        return false;
+    }
 }
-function Select-Item($root, [string]$name) {
-    $element = Wait-For {Named $root $name} 12 "UI choice missing: $name"
-    $element.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+'@
+function Find-Control($root,[string]$kind,$name) {
+    $item = [PanelControls]::Find($root,$kind,$name)
+    if ($item -ne [IntPtr]::Zero) {return $item}
 }
 function Invoke-Button($root,[string]$name) {
-    $element = Wait-For {Named $root $name} 12 "UI button missing: $name"
-    $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $element = Wait-For {Find-Control $root 'Button' $name} 12 "UI button missing: $name"
+    if (-not [PanelControls]::PostMessage($element,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)) {throw 'Button click was not delivered'}
 }
 function Read-FixtureDigest {
     # The installed manager writes profiles readable only by SYSTEM. Compare
@@ -84,9 +124,9 @@ $proxy = Start-Process $test -ArgumentList '-test.run=^TestDisposableWindowsTunn
 try {
     Wait-For { (Test-Path "$fixture/wg-ready") -and (Test-Path "$fixture/vless-ready.json") } 24 'Fixture startup failed' | Out-Null
     Start-Process -FilePath $client -WindowStyle Hidden
-    $root = [Windows.Automation.AutomationElement]::RootElement
-    $windowMatch = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, 'VPN013 WG UI - Manage Tunnels')
-    $window = Wait-For { $root.FindFirst([Windows.Automation.TreeScope]::Children, $windowMatch) } 45 'Installed GUI did not open on runner desktop'
+    $window = Wait-For { $h=[PanelControls]::MainWindow(); if ($h -ne [IntPtr]::Zero) {return $h} } 45 'Installed GUI did not open on runner desktop'
+    [void][PanelControls]::ShowWindow($window,9) # SW_RESTORE
+    [void][PanelControls]::SetForegroundWindow($window)
     $confDir = Join-Path $installRoot 'Data/Configurations'
     Wait-For {Test-Path -LiteralPath $confDir} 15 'Native vault missing' | Out-Null
     # The installed manager ingests the fixture through its normal Windows
@@ -95,11 +135,28 @@ try {
     $encrypted = Join-Path $confDir 'R013CISmoke.conf.dpapi'
     Wait-For {Test-Path -LiteralPath $encrypted} 15 'Protected native profile missing' | Out-Null
     $digestBefore = Read-FixtureDigest
-    Select-Item $window 'VLESS'
-    Select-Item $window 'Local'
-    $auto = Wait-For {Named $window 'Авто · переключать профиль при потере связи'} 10 'Auto control missing'
-    $toggle = $auto.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-    if ($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off) {$toggle.Toggle()}
+    Write-Output 'Installed GUI and SYSTEM-owned encrypted AWG fixture are ready'
+    # Walk hosts the native SysTabControl32 inside a custom widget. Its tab
+    # items are not exposed by UI Automation on the hosted Windows desktop.
+    $caption = 'Авто · переключать профиль при потере связи'
+    $tab = Wait-For {Find-Control $window 'SysTabControl32' $null} 15 'Native tab control missing'
+    if (-not (Find-Control $window 'Button' $caption)) {
+        $count=[PanelControls]::Number($tab,0x1304,0,0) # TCM_GETITEMCOUNT
+        Write-Output ("Installed tab count: " + $count)
+        for($i=0;$i -lt $count;$i++) {
+            [void][PanelControls]::Number($tab,0x100,0x27,0) # WM_KEYDOWN, VK_RIGHT
+            [void][PanelControls]::Number($tab,0x101,0x27,0)
+            Start-Sleep -Milliseconds 180
+            if (Find-Control $window 'Button' $caption) {break}
+        }
+    }
+    Write-Output ("Installed selected tab index: " + [PanelControls]::Number($tab,0x130b,0,0))
+    $auto=Wait-For {Find-Control $window 'Button' $caption} 10 'Visible VPN013 Auto checkbox missing'
+    $list=Wait-For {Find-Control $window 'ListBox' $null} 10 'VLESS profile list missing'
+    Wait-For {[PanelControls]::SelectProfile($list,'Local')} 10 'Saved VLESS profile missing' | Out-Null
+    if ([PanelControls]::Number($auto,0x00F0,0,0) -ne 1) {Invoke-Button $window $caption}
+    Wait-For {[PanelControls]::Number($auto,0x00F0,0,0) -eq 1} 5 'Auto checkbox did not turn on' | Out-Null
+    Write-Output 'Normal installed UI selected the fixture profile and enabled automatic fallback'
     Invoke-Button $window 'Подключить'
     $challenge = Get-Content -LiteralPath "$fixture/vless-ready.json" -Raw | ConvertFrom-Json
     $handler = [Net.Http.HttpClientHandler]::new()

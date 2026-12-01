@@ -147,12 +147,15 @@ func startNativeBackup(t *manager.Tunnel, source *r013routing.PanelScope) error 
 	return manager.IPCStartPanelFallback(t.Name, !source.Regional, scope.Fingerprint())
 }
 
-func nativePanelTunnel(id string, p r013vless.Profile) (*manager.Tunnel, error) {
+func panelNativeConfig(id string, p r013vless.Profile) (*conf.Config, error) {
 	if len(id) != 64 {
 		return nil, errors.New("invalid id")
 	}
-	name := "VPN013-" + id[:14]
-	cfg, err := conf.FromWgQuick(p.NativeConfig, name)
+	return conf.FromWgQuick(p.NativeConfig, "VPN013-"+id[:14])
+}
+
+func nativePanelTunnel(id string, p r013vless.Profile) (*manager.Tunnel, error) {
+	cfg, err := panelNativeConfig(id, p)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +164,7 @@ func nativePanelTunnel(id string, p r013vless.Profile) (*manager.Tunnel, error) 
 		return nil, err
 	}
 	for _, t := range existing {
-		if t.Name != name {
+		if t.Name != cfg.Name {
 			continue
 		}
 		old, e := t.StoredConfig()

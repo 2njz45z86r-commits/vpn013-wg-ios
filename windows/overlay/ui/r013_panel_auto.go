@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/amnezia-vpn/amneziawg-windows-client/manager"
+	"github.com/amnezia-vpn/amneziawg-windows-client/r013routing"
 	"github.com/amnezia-vpn/amneziawg-windows-client/r013vless"
 )
 
@@ -74,14 +75,30 @@ func nativeRoutes() (active string, stopped []panelRoute, ok bool) {
 	return active, stopped, true
 }
 
-func (p *vlessPage) alternative(current panelRoute, native []panelRoute) (panelRoute, bool) {
+func (p *vlessPage) alternative(current panelRoute, native []panelRoute, policies *r013routing.ServicePolicies) (panelRoute, bool) {
 	var proxy []panelRoute
+	imported := make(map[string]r013vless.Saved)
+	known := make(map[string]bool, len(native))
+	for _, route := range native {
+		known[route.id] = true
+	}
+	source := manualVPNChange.scope(p.generation)
 	for _, row := range p.rows {
 		if current.id == row.ID || p.tried["proxy:"+row.ID] {
 			continue
 		}
 		profile, e := r013vless.Load(row.ID)
-		if e == nil && !profile.PlainTransport() && (profile.Outbound != nil || len(profile.Members) > 0) {
+		if e != nil {
+			continue
+		}
+		if profile.NativeConfig != "" && source != nil && policies != nil {
+			route, ok := savedNativeBackup(row.ID, profile, source, *policies)
+			if ok && !known[route.id] && route.key() != current.key() && !p.tried[route.key()] {
+				known[route.id] = true
+				imported[route.id] = row
+				native = append(native, route)
+			}
+		} else if !profile.PlainTransport() && (profile.Outbound != nil || len(profile.Members) > 0) {
 			proxy = append(proxy, panelRoute{row.ID, false})
 		}
 	}
@@ -92,10 +109,30 @@ func (p *vlessPage) alternative(current panelRoute, native []panelRoute) (panelR
 	}
 	for _, r := range candidates {
 		if r.key() != current.key() && !p.tried[r.key()] {
+			if row, ok := imported[r.id]; ok && r.native {
+				// Create the manager's encrypted profile only for the chosen
+				// fallback. Existing native records must match its configuration.
+				profile, err := r013vless.Load(row.ID)
+				if err != nil {
+					continue
+				}
+				if _, err = nativePanelTunnel(row.ID, profile); err != nil {
+					continue
+				}
+			}
 			return r, true
 		}
 	}
 	return panelRoute{}, false
+}
+
+func savedNativeBackup(id string, profile r013vless.Profile, source *r013routing.PanelScope, policies r013routing.ServicePolicies) (panelRoute, bool) {
+	cfg, err := panelNativeConfig(id, profile)
+	if err != nil {
+		return panelRoute{}, false
+	}
+	scope, ok := r013routing.NativePanelScope(cfg, policies)
+	return panelRoute{cfg.Name, true}, ok && compatibleNative(scope, source)
 }
 
 func (p *vlessPage) pollAuto(w *ManageTunnelsWindow) {
@@ -136,7 +173,11 @@ func (p *vlessPage) pollAuto(w *ManageTunnelsWindow) {
 			healthy = r013vless.TrafficHealthy(ctx, adapter)
 			cancel()
 		}
+		var policies *r013routing.ServicePolicies
 		if !healthy && ok {
+			if currentPolicies, err := manager.IPCClientGetServicePolicies(); err == nil {
+				policies = &currentPolicies
+			}
 			allowed := native[:0]
 			for _, r := range native {
 				t := manager.Tunnel{Name: r.id}
@@ -175,7 +216,7 @@ func (p *vlessPage) pollAuto(w *ManageTunnelsWindow) {
 				p.tried = make(map[string]bool)
 			}
 			p.tried[current.key()] = true
-			next, found := p.alternative(current, native)
+			next, found := p.alternative(current, native, policies)
 			if !found {
 				p.state.SetText("Авто · доступные профили проверены. Следующая проверка через 3 минуты.")
 				p.tried = make(map[string]bool)
