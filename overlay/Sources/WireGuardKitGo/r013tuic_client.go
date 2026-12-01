@@ -307,6 +307,9 @@ func (c *tuicClient) Process(ctx context.Context, link *transport.Link, _ intern
 		for {
 			mb, e := link.Reader.ReadMultiBuffer()
 			for i, b := range mb {
+				if b == nil {
+					continue
+				}
 				target := dst
 				if b.UDP != nil {
 					target = *b.UDP

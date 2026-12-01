@@ -14,7 +14,7 @@ import (
 const tuicMaxPayload = 65507
 
 func tuicAddress(dst xnet.Destination) ([]byte, error) {
-	if !dst.IsValid() || dst.Port == 0 {
+	if !dst.IsValid() || dst.Address == nil || dst.Port == 0 {
 		return nil, errTUIC
 	}
 	var b []byte
