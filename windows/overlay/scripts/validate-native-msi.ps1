@@ -33,8 +33,7 @@ if(!(Test-Path -LiteralPath $log -PathType Leaf)) {throw 'Msival2 produced no va
 $logSize=(Get-Item -LiteralPath $log).Length
 $outSize=(Get-Item -LiteralPath $stdout).Length
 if($logSize -le 0 -or $logSize -gt 4MB -or $outSize -gt 4MB) {throw 'Msival2 validation output missing or exceeds bounded log size'}
-$messages=(Get-Content -LiteralPath $log -Raw)+(Get-Content -LiteralPath $stdout -Raw)
-if($messages -notmatch '(?i)ICE[0-9]{2}') {throw 'Msival2 output has no ICE evidence'}
-if($messages -match '(?im)^\s*(?:ICE[0-9]{2}[^\r\n]*\b(?:ERROR|WARNING)\b|(?:ERROR|WARNING)\b[^\r\n]*)') {throw 'Msival2 reported an ICE error or warning'}
+. (Join-Path $PSScriptRoot 'msi-ice-log.ps1')
+Assert-MsiIceLog $log
 [ordered]@{msiSHA256=$msiHash;msival2SHA256=(Get-FileHash -LiteralPath $tool -Algorithm SHA256).Hash.ToLowerInvariant();dariceSHA256=(Get-FileHash -LiteralPath $cub -Algorithm SHA256).Hash.ToLowerInvariant();exitCode=$exit;iceMessagesPresent=$true;noErrorOrWarning=$true;log=$log;stdout=$stdout} | ConvertTo-Json | Set-Content -LiteralPath "$msi.ice-validation.json" -Encoding utf8
 Write-Output 'PASS: full default Windows SDK Darice ICE validation, no errors or warnings'
