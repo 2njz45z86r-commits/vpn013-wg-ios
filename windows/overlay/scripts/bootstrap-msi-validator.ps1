@@ -213,32 +213,37 @@ if (!$pair) {
     if (!$pair) { throw 'Signed SDK MsiVal2 package installed without same-directory Msival2.exe and Darice.cub' }
 }
 
-# SDK MsiVal2 can install evalcom2.dll but register only the older COM class.
-# The x86 validator requests the class documented in Microsoft Learn "Using Evalcom2".
-$evalDll = Join-Path ([IO.Path]::GetDirectoryName($pair.Tool)) 'evalcom2.dll'
-Assert-ContainedFile $evalDll $pair.Root
-[void](Get-MicrosoftSignature $evalDll)
+# MsiVal2.msi registers the legacy class. The companion SDK Orca.msi owns the
+# x86 class that the current executable requests (Microsoft "Validation Automation").
 $evalClassKey = 'CLSID\{6E5E1910-8053-4660-B795-6B612E29BC58}\InprocServer32'
-$classRoot = [Microsoft.Win32.RegistryKey]::OpenBaseKey('ClassesRoot', 'Registry32')
-try {
-    $registeredPath = ''
-    $class = $classRoot.OpenSubKey($evalClassKey)
-    if ($class) {
-        try { $registeredPath = [string]$class.GetValue('') } finally { $class.Dispose() }
+function Get-EvaluationLibrary {
+    $classes = [Microsoft.Win32.RegistryKey]::OpenBaseKey('ClassesRoot', 'Registry32')
+    try {
+        $key = $classes.OpenSubKey($evalClassKey)
+        if (!$key) { return $null }
+        try { return ([string]$key.GetValue('')).Trim('"') } finally { $key.Dispose() }
+    } finally { $classes.Dispose() }
+}
+$registeredPath = Get-EvaluationLibrary
+if (!$registeredPath) {
+    $sdkX86 = Join-Path $kitRoot 'bin\10.0.26100.0\x86'
+    $orcaMsi = Join-Path $sdkX86 'Orca-x86_en-us.msi'
+    # These are the three external cabinets referenced by the Orca MSI Media table.
+    foreach ($name in @('Orca-x86_en-us.msi', '838060235bcd28bf40ef7532c50ee032.cab',
+                       'a35cd6c9233b6ba3da66eecaa9190436.cab', 'fe38b2fd0d440e3c6740b626f51a22fc.cab')) {
+        $component = Join-Path $sdkX86 $name
+        Assert-ContainedFile $component $kitRoot
+        [void](Get-MicrosoftSignature $component)
     }
-    if ($registeredPath.Trim('"') -ine $evalDll) {
-        $register = Join-Path $env:SystemRoot 'SysWOW64\regsvr32.exe'
-        [void](Get-MicrosoftSignature $register)
-        $registration = Start-Process -FilePath $register -ArgumentList @('/s', ('"' + $evalDll + '"')) -WindowStyle Hidden -PassThru
-        if (!$registration.WaitForExit(30000) -or $registration.ExitCode -ne 0) {
-            throw 'Microsoft x86 Evalcom2 registration failed on the disposable runner'
-        }
-        $class = $classRoot.OpenSubKey($evalClassKey)
-        if (!$class) { throw 'SDK x86 Evalcom2 class remains unavailable' }
-        try { $registeredPath = [string]$class.GetValue('') } finally { $class.Dispose() }
-        if ($registeredPath.Trim('"') -ine $evalDll) { throw 'Unexpected SDK validation COM server path' }
-    }
-} finally { $classRoot.Dispose() }
+    $msiexec = Join-Path $env:SystemRoot 'System32\msiexec.exe'
+    [void](Get-MicrosoftSignature $msiexec)
+    $install = Start-Process -FilePath $msiexec -ArgumentList @('/i', ('"' + $orcaMsi + '"'), '/qn', '/norestart') -WindowStyle Hidden -PassThru
+    if (!$install.WaitForExit(300000) -or $install.ExitCode -ne 0) { throw 'SDK Orca MSI installation failed' }
+    $registeredPath = Get-EvaluationLibrary
+}
+if (!$registeredPath -or [IO.Path]::GetFileName($registeredPath) -ine 'evalcom2.dll') { throw 'SDK x86 Evalcom2 class remains unavailable' }
+Assert-ContainedFile $registeredPath ${env:ProgramFiles(x86)}
+[void](Get-MicrosoftSignature $registeredPath)
 $toolHash = (Get-FileHash -LiteralPath $pair.Tool -Algorithm SHA256).Hash.ToUpperInvariant()
 $cubHash = (Get-FileHash -LiteralPath $pair.Cub -Algorithm SHA256).Hash.ToUpperInvariant()
 $versionInfo = (Get-Item -LiteralPath $pair.Tool).VersionInfo
