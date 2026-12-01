@@ -106,7 +106,7 @@ object ClientUpdates {
             withContext(Dispatchers.IO) { registry.vault.edit { it.put("lastDailyAttempt", now) } }
             var complete = true
             try {
-                val release = withContext(Dispatchers.IO) { ClientProtocol.request("/client/releases/vpn013-wg/android").also { validateRelease(it) } }
+                val release = withContext(Dispatchers.IO) { ClientProtocol.request(ClientProtocol.RELEASE_PATH).also { validateRelease(it) } }
                 if (newer(release) && !downloading && !resumingInstall) {
                     downloading = true
                     try {
@@ -129,7 +129,7 @@ object ClientUpdates {
         checking = true
         activity.lifecycleScope.launch {
             try {
-                val release = withContext(Dispatchers.IO) { ClientProtocol.request("/client/releases/vpn013-wg/android").also { validateRelease(it) } }
+                val release = withContext(Dispatchers.IO) { ClientProtocol.request(ClientProtocol.RELEASE_PATH).also { validateRelease(it) } }
                 if (newer(release)) promptDownload(activity, release) else message(activity, "Обновление", "Установлена актуальная версия ${BuildConfig.VERSION_NAME}.")
             } catch (e: Exception) { message(activity, "Не удалось проверить обновление", e.message ?: "Проверьте интернет и повторите позже.") }
             finally { checking = false }
@@ -139,7 +139,7 @@ object ClientUpdates {
     private fun compareVersions(a: String, b: String): Int {
         for ((left, right) in a.split('.').map { it.toInt() }.zip(b.split('.').map { it.toInt() })) { if (left != right) return left.compareTo(right) }; return 0
     }
-    private fun validateRelease(release: JSONObject) {
+    internal fun validateRelease(release: JSONObject) {
         val url = URL(release.getString("downloadURL"))
         require(release.getInt("schema") == 1 && release.getString("app") == "vpn013-wg" && release.getString("platform") == "android" &&
             release.getInt("build") > 0 && release.getString("version").matches(Regex("^[0-9]{1,6}[.][0-9]{1,6}[.][0-9]{1,6}$")) &&

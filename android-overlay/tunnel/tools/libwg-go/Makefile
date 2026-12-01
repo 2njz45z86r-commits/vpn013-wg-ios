@@ -20,12 +20,12 @@ export GOARCH := $(NDK_GO_ARCH_MAP_$(ANDROID_ARCH_NAME))
 export GOOS := android
 export CGO_ENABLED := 1
 
-GO_VERSION := 1.26.10
+GO_VERSION := 1.26.11
 GO_PLATFORM := $(shell uname -s | tr '[:upper:]' '[:lower:]')-$(NDK_GO_ARCH_MAP_$(shell uname -m))
 GO_TARBALL := go$(GO_VERSION).$(GO_PLATFORM).tar.gz
-GO_HASH_darwin-amd64 := e820ab780c273ae4a340b79d0f3c4313b74ee029aa3874792145d44b9f4f91da
-GO_HASH_darwin-arm64 := 0b5183492292ada170f9b561a834863808dd02edba599e4ad0e89899330020b3
-GO_HASH_linux-amd64 := ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5
+GO_HASH_darwin-amd64 := 394baae971332f2bc783d6e2004ae57101479bd3b06ed8209a3fe3570d4ce498
+GO_HASH_darwin-arm64 := e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57
+GO_HASH_linux-amd64 := 9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec
 
 default: $(DESTDIR)/libwg-go.so
 
@@ -46,7 +46,7 @@ $(BUILDDIR)/go-$(GO_VERSION)/.prepared: $(GRADLE_USER_HOME)/caches/golang/$(GO_T
 	touch "$@"'
 
 $(DESTDIR)/libwg-go.so: export PATH := $(BUILDDIR)/go-$(GO_VERSION)/bin/:$(PATH)
-$(DESTDIR)/libwg-go.so: $(BUILDDIR)/go-$(GO_VERSION)/.prepared go.mod go.sum $(wildcard *.go *.c *.h r013probe/*.go r013probe/protectedudp/*.go r013proxy/*.go) ../../../r013-ci/prepare_android_proxy.py ../../../r013-ci/prepare_primary_awg.py ../../../r013-ci/patch-primary-resource-safety.py
+$(DESTDIR)/libwg-go.so: $(BUILDDIR)/go-$(GO_VERSION)/.prepared go.mod go.sum $(wildcard *.go *.c *.h r013probe/*.go r013probe/protectedudp/*.go r013proxy/*.go) ../../../r013-ci/prepare_android_proxy.py ../../../r013-ci/prepare_android_cpu.py ../../../r013-ci/prepare_primary_awg.py ../../../r013-ci/patch-primary-resource-safety.py
 	proxy_owned=$$(mktemp -d "$(BUILDDIR)/proxy-owned.XXXXXX"); \
 	python3 ../../../r013-ci/prepare_android_proxy.py "$(CURDIR)" "$$proxy_owned" && \
 	go build -modfile="$$proxy_owned/proxy-tun.mod" -tags linux -ldflags="-s -w -X github.com/amnezia-vpn/amneziawg-go/ipc.socketDirectory=/data/data/$(ANDROID_PACKAGE_NAME)/cache/amneziawg -buildid=" -v -trimpath -buildvcs=false -o "$@" -buildmode c-shared
