@@ -100,7 +100,18 @@ func TestDisposableWindowsTunnel(t *testing.T) {
 	listener.Close()
 	crt, kp, pin := fixtureCertificate(t, ip)
 	id := fixtureID(t)
-	peer := map[string]any{"log": map[string]string{"loglevel": "none"}, "inbounds": []any{map[string]any{"listen": ip.String(), "port": peerPort, "protocol": "vless", "settings": map[string]any{"decryption": "none", "clients": []any{map[string]string{"id": id}}}, "streamSettings": map[string]any{"network": "tcp", "security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": crt, "keyFile": kp}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"redirect": echo.Addr().String()}}}}
+	peerLog := filepath.Join(t.TempDir(), "peer.log")
+	allowed := []any{map[string]any{"action": "allow", "ip": []string{"127.0.0.1/32", "198.18.47.97/32"}, "network": "tcp,udp", "port": fmt.Sprint(port)}, map[string]any{"action": "block"}}
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		data, _ := os.ReadFile(peerLog)
+		for _, marker := range []string{"received request", "blocked target", "opening connection", "connection opened", "listening TCP", "failed", "TLS handshake"} {
+			t.Logf("fixture %s: %d", marker, bytes.Count(data, []byte(marker)))
+		}
+	})
+	peer := map[string]any{"log": map[string]string{"loglevel": "debug", "error": peerLog}, "inbounds": []any{map[string]any{"listen": ip.String(), "port": peerPort, "protocol": "vless", "settings": map[string]any{"decryption": "none", "clients": []any{map[string]string{"id": id}}}, "streamSettings": map[string]any{"network": "tcp", "security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": crt, "keyFile": kp}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"redirect": echo.Addr().String(), "finalRules": allowed}}}}
 	raw, _ := json.Marshal(peer)
 	pc := filepath.Join(t.TempDir(), "peer.json")
 	if e = os.WriteFile(pc, raw, 0600); e != nil {
