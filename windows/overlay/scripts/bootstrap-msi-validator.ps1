@@ -213,11 +213,38 @@ if (!$pair) {
     if (!$pair) { throw 'Signed SDK MsiVal2 package installed without same-directory Msival2.exe and Darice.cub' }
 }
 
+# SDK MsiVal2 can install evalcom2.dll but register only the older COM class.
+# The x86 validator requests the class documented in Microsoft Learn "Using Evalcom2".
+$evalDll = Join-Path ([IO.Path]::GetDirectoryName($pair.Tool)) 'evalcom2.dll'
+Assert-ContainedFile $evalDll $pair.Root
+[void](Get-MicrosoftSignature $evalDll)
+$evalClassKey = 'CLSID\{6E5E1910-8053-4660-B795-6B612E29BC58}\InprocServer32'
+$classRoot = [Microsoft.Win32.RegistryKey]::OpenBaseKey('ClassesRoot', 'Registry32')
+try {
+    $registeredPath = ''
+    $class = $classRoot.OpenSubKey($evalClassKey)
+    if ($class) {
+        try { $registeredPath = [string]$class.GetValue('') } finally { $class.Dispose() }
+    }
+    if ($registeredPath.Trim('"') -ine $evalDll) {
+        $register = Join-Path $env:SystemRoot 'SysWOW64\regsvr32.exe'
+        [void](Get-MicrosoftSignature $register)
+        $registration = Start-Process -FilePath $register -ArgumentList @('/s', ('"' + $evalDll + '"')) -WindowStyle Hidden -PassThru
+        if (!$registration.WaitForExit(30000) -or $registration.ExitCode -ne 0) {
+            throw 'Microsoft x86 Evalcom2 registration failed on the disposable runner'
+        }
+        $class = $classRoot.OpenSubKey($evalClassKey)
+        if (!$class) { throw 'SDK x86 Evalcom2 class remains unavailable' }
+        try { $registeredPath = [string]$class.GetValue('') } finally { $class.Dispose() }
+        if ($registeredPath.Trim('"') -ine $evalDll) { throw 'Unexpected SDK validation COM server path' }
+    }
+} finally { $classRoot.Dispose() }
 $toolHash = (Get-FileHash -LiteralPath $pair.Tool -Algorithm SHA256).Hash.ToUpperInvariant()
 $cubHash = (Get-FileHash -LiteralPath $pair.Cub -Algorithm SHA256).Hash.ToUpperInvariant()
 $versionInfo = (Get-Item -LiteralPath $pair.Tool).VersionInfo
 $evidence = [ordered]@{
     requestedSdkBootstrapVersion = $sdkVersion
+    evalCom32Path = $registeredPath.Trim('"')
     sdkBootstrapUrl = $(if ($sdkInstalledNow) { $sdkUrl } else { $null })
     sdkBootstrapSHA256 = $installerHash
     sdkInstalledNow = $sdkInstalledNow
