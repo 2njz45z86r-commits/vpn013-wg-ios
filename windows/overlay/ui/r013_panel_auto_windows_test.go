@@ -9,6 +9,11 @@ import (
 )
 
 func TestExplicitConnectionIntentOutlivesTunnel(t *testing.T) {
+	if (panelRoute{"France", true}).adapterName() != "VPN013-France" ||
+		(panelRoute{"VPN013-abc", true}).adapterName() != "VPN013-VPN013-abc" ||
+		(panelRoute{"proxy", false}).adapterName() != r013vless.Adapter {
+		t.Fatal("health probes must bind to the real interface created by the installed engine")
+	}
 	wg := "[Interface]\nPrivateKey = QAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAddress = 10.1.0.2/32, fd13::2/128\nDNS = 1.1.1.1\n[Peer]\nPublicKey = QAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nEndpoint = 127.0.0.1:51820\nAllowedIPs = 0.0.0.0/0, ::/0\n"
 	id := strings.Repeat("a", 64)
 	scope := r013routing.StandardPanelScope()

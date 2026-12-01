@@ -23,6 +23,15 @@ func (r panelRoute) key() string {
 	return "proxy:" + r.id
 }
 
+func (r panelRoute) adapterName() string {
+	if r.native {
+		// The installed AmneziaWG service namespaces its Wintun adapter, so
+		// a saved profile and its operating-system interface have different names.
+		return "VPN013-" + r.id
+	}
+	return r013vless.Adapter
+}
+
 func (p *vlessPage) disposeAuto() {
 	p.disposed = true
 	setConnectionIntent(false)
@@ -163,14 +172,10 @@ func (p *vlessPage) pollAuto(w *ManageTunnelsWindow) {
 				ok = false
 			}
 		}
-		adapter := r013vless.Adapter
-		if current.native {
-			adapter = current.id
-		}
 		healthy := false
 		if ok && current.id != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 11*time.Second)
-			healthy = r013vless.TrafficHealthy(ctx, adapter)
+			healthy = r013vless.TrafficHealthy(ctx, current.adapterName())
 			cancel()
 		}
 		var policies *r013routing.ServicePolicies

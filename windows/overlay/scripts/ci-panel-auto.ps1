@@ -201,15 +201,16 @@ try {
     # SCM reports Running before Windows finishes assigning the tunnel's
     # addresses and routes. The benchmark host only answers inside this peer.
     $target = [Net.IPAddress]::Parse('198.18.47.98')
+    $nativeAdapter = 'VPN013-R013CISmoke'
     $nonce = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
     Wait-For {
-        $address=Get-NetIPAddress -InterfaceAlias 'R013CISmoke' -AddressFamily IPv4 -ErrorAction SilentlyContinue
+        $address=Get-NetIPAddress -InterfaceAlias $nativeAdapter -AddressFamily IPv4 -ErrorAction SilentlyContinue
         $address | Where-Object { $_.IPAddress -eq '10.13.99.2' -and $_.AddressState -eq 'Preferred' }
     } 35 'AWG service started but its IPv4 address did not become ready' | Out-Null
     Write-Output 'Fallback started its selected AWG adapter and assigned the fixture address'
     Wait-For {
         $route=Find-NetRoute -RemoteIPAddress $target.IPAddressToString -ErrorAction SilentlyContinue
-        $route | Where-Object InterfaceAlias -eq 'R013CISmoke'
+        $route | Where-Object InterfaceAlias -eq $nativeAdapter
     } 20 'Windows did not select the AWG interface for the benchmark destination' | Out-Null
     Wait-For {
         $udp=[Net.Sockets.UdpClient]::new([Net.Sockets.AddressFamily]::InterNetwork)
