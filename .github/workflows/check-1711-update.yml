@@ -27,7 +27,7 @@ jobs:
           import Foundation
           import CryptoKit
           import Darwin
-          ClientHTTPTask.request(path: ClientUpdateProtocol.releasePath) { result in
+          ClientHTTPTask.request(path: "/client/releases/vpn013-wg/ios") { result in
               do {
                   let data = try result.get()
                   let release = try JSONDecoder().decode(ClientAppRelease.self, from: data)
