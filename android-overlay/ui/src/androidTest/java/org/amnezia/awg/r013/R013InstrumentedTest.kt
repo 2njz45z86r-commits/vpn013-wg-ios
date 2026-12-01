@@ -195,7 +195,7 @@ class R013InstrumentedTest {
                 var shown = false
                 instrumentation.runOnMainSync {
                     fun visit(view: View) {
-                        if (view is TextView && view.text.toString() == "INCY · 1") shown = true
+                        if (view is TextView && view.text.toString() == "VLESS · 1") shown = true
                         if (view is ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
                     }
                     visit(activity!!.window.decorView)
