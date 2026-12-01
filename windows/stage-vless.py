@@ -17,6 +17,9 @@ def stage(repo, target):
     patch(window,"\tif mtw.logPage, err = NewLogPage();", "\tif mtw.vlessPage, err = addVlessPage(mtw); err != nil { return nil, err }\n\tif mtw.logPage, err = NewLogPage();")
     patch(window,"func (mtw *ManageTunnelsWindow) Dispose() {","func (mtw *ManageTunnelsWindow) Dispose() {\n\tif mtw.vlessPage != nil { mtw.vlessPage.disposed=true; if mtw.vlessPage.session!=nil { mtw.vlessPage.session.Stop() } }")
     patch(window,"\n\t\tmtw.updateProgressIndicator(globalState)","\n\t\tif mtw.vlessPage!=nil && mtw.vlessPage.session!=nil && globalState!=manager.TunnelStopped { mtw.vlessPage.session.Stop() }\n\t\tmtw.updateProgressIndicator(globalState)")
+    notices=target/"scripts"/"prepare-notices.ps1"
+    before='[System.IO.File]::WriteAllText((Join-Path $projectRoot'
+    patch(notices,before,"$parts.Add([System.IO.File]::ReadAllText((Join-Path $projectRoot 'vless-core/LICENSE-Xray')))\\n".replace("\\n","\n")+before)
     build=target/"scripts"/"build-r013.ps1"
     anchor="$versionSource = Get-Content -LiteralPath version\\version.go -Raw"
     patch(build,anchor,'& "$PSScriptRoot/prepare-vless-core.ps1"\n'+anchor)

@@ -6,7 +6,7 @@ $oldToolchain=$env:GOTOOLCHAIN
 $oldCgo=$env:CGO_ENABLED
 Push-Location (Join-Path $root 'vless-core')
 try {
-    $env:GOTOOLCHAIN='go1.27.3'
+    $env:GOTOOLCHAIN='go1.27.4'
     $env:CGO_ENABLED='0'
     & $go mod verify
     if($LASTEXITCODE -ne 0){throw 'VLESS module verification failed'}
