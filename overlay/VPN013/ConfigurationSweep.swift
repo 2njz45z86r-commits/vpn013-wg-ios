@@ -28,7 +28,7 @@ struct ConfigurationSweepResult {
         case .pending: return "ожидает"
         case .running: return "проверяем…"
         case .traffic: return "трафик есть · " + detail
-        case .connectedNoTraffic: return "подключено, трафика нет" + (detail.isEmpty ? "" : " · " + detail)
+        case .connectedNoTraffic: return "проверка не завершена" + (detail.isEmpty ? "" : " · " + detail)
         case .notConnected: return "не подключилось" + (detail.isEmpty ? "" : " · " + detail)
         case .skipped: return "пропущено" + (detail.isEmpty ? "" : " · " + detail)
         }
@@ -69,7 +69,7 @@ final class ConfigurationSweepViewController: UITableViewController {
         navigationItem.rightBarButtonItem = startButton
         status.numberOfLines = 0; status.font = .preferredFont(forTextStyle: .footnote); status.adjustsFontForContentSizeCategory = true
         status.textColor = VPN013Theme.secondaryText; status.accessibilityIdentifier = "vpn013.sweep.status"
-        status.text = "Каждая конфигурация по очереди включается, через неё загружаются адрес выхода и 1 МБ, затем она выключается. Держите приложение открытым: в фоне iOS приостанавливает проверку. Перед началом выключите VPN."
+        status.text = "Каждая конфигурация по очереди включается, проверяются внешний IP и загрузка 1 МБ. Если нет ответа, проверяем файл сайта от 100 КиБ без оценки скорости. Затем профиль выключается. Держите приложение открытым: в фоне iOS приостанавливает проверку. Перед началом выключите VPN."
         let header = UIView(); status.translatesAutoresizingMaskIntoConstraints = false; header.addSubview(status)
         NSLayoutConstraint.activate([status.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor), status.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor), status.topAnchor.constraint(equalTo: header.topAnchor, constant: 12), status.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -8)])
         tableView.tableHeaderView = header
@@ -135,7 +135,7 @@ final class ConfigurationSweepViewController: UITableViewController {
         proxies.reportError = savedReporter; savedReporter = nil
         startButton.title = "Начать"
         let ok = results.filter { $0.outcome == .traffic }.count
-        status.text = (cancelled ? "Проверка остановлена. " : "Проверка завершена. ") + "Трафик есть: \(ok) из \(results.count). Отчёт можно отправить кнопкой ниже."
+        status.text = (cancelled ? "Проверка остановлена. " : "Проверка завершена. ") + "IP и загрузка подтверждены у \(ok) из \(results.count). Отчёт можно отправить кнопкой ниже."
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Отправить отчёт", style: .plain, target: self, action: #selector(shareReport))
         navigationItem.leftBarButtonItem?.accessibilityIdentifier = "vpn013.sweep.share"
         tableView.reloadData(); viewDidLayoutSubviews()
@@ -177,14 +177,22 @@ final class ConfigurationSweepViewController: UITableViewController {
             }
             // Give the handshake and DNS a moment before the first request.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                Self.measure(attempts: 2) { result in
-                    switch result {
-                    case .success(let value):
-                        self.results[index].outcome = .traffic; self.results[index].detail = value.text
-                        self.results[index].milliseconds = value.milliseconds; self.results[index].ip = value.ip; self.results[index].mbps = value.mbps
-                    case .failure(let error):
+                let sample = RouteSample(sweep: true)
+                sample.begin(valid: { !self.cancelled && job.connected() }) { value in
+                    if self.cancelled {
+                        self.results[index].outcome = .skipped
+                    } else if let ip = value.ip, let ms = value.latency, value.received != nil {
+                        self.results[index].outcome = .traffic
+                        var text = "IP \(ip) · ответ \(ms) мс · " + value.result
+                        if let speed = value.mbps { text += String(format: " · %.1f Мбит/с", speed) }
+                        self.results[index].detail = text
+                        self.results[index].milliseconds = ms
+                        self.results[index].ip = ip
+                        self.results[index].mbps = value.mbps
+                    } else {
                         self.results[index].outcome = .connectedNoTraffic
-                        self.results[index].detail = error.localizedDescription; self.results[index].error = "подключено, трафика нет: " + error.localizedDescription
+                        self.results[index].detail = value.summary
+                        self.results[index].error = value.summary
                     }
                     self.stopThenNext(job, index)
                 }
@@ -205,55 +213,6 @@ final class ConfigurationSweepViewController: UITableViewController {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: poll)
         }
         poll()
-    }
-
-    struct Measurement { let text: String; let milliseconds: Int; let ip: String; let mbps: Double? }
-
-    /// Exit address and 1 MB through the active tunnel; no cookies or cache.
-    /// Two independent address services, several attempts: one slow first
-    /// request right after connecting must not mark a working server as dead.
-    private static func measure(attempts: Int, completion: @escaping (Result<Measurement, Error>) -> Void) {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 10; configuration.timeoutIntervalForResource = 15
-        configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        configuration.waitsForConnectivity = false
-        let session = URLSession(configuration: configuration)
-        let services = [URL(string: "https://api.ipify.org")!, URL(string: "https://www.cloudflare.com/cdn-cgi/trace")!]
-        func address(from data: Data?) -> String? {
-            guard let text = data.flatMap({ String(data: $0, encoding: .utf8) }) else { return nil }
-            let candidate = text.split(separator: "\n").first { $0.hasPrefix("ip=") }.map { String($0.dropFirst(3)) } ?? text
-            let ip = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
-            return ip.range(of: "^[0-9a-fA-F:.]{3,45}$", options: .regularExpression) != nil ? ip : nil
-        }
-        func download(ip: String, latency: Int) {
-            let downloadStart = Date()
-            session.dataTask(with: URL(string: "https://speed.cloudflare.com/__down?bytes=1000000")!) { body, reply, failure in
-                session.finishTasksAndInvalidate()
-                var text = "IP \(ip) · ответ \(latency) мс"
-                var mbps: Double?
-                if failure == nil, (reply as? HTTPURLResponse)?.statusCode == 200, let body = body, body.count >= 900_000 {
-                    let seconds = max(0.001, Date().timeIntervalSince(downloadStart))
-                    mbps = Double(body.count) * 8 / seconds / 1_000_000
-                    text += String(format: " · %.1f Мбит/с", mbps!)
-                } else { text += " · загрузка 1 МБ не прошла" }
-                DispatchQueue.main.async { completion(.success(Measurement(text: text, milliseconds: latency, ip: ip, mbps: mbps))) }
-            }.resume()
-        }
-        func tryAddress(_ attempt: Int, lastError: Error?) {
-            guard attempt < attempts * services.count else {
-                session.invalidateAndCancel()
-                DispatchQueue.main.async { completion(.failure(lastError ?? URLError(.cannotLoadFromNetwork))) }; return
-            }
-            let started = Date()
-            session.dataTask(with: services[attempt % services.count]) { data, response, error in
-                guard error == nil, (response as? HTTPURLResponse)?.statusCode == 200, let ip = address(from: data) else {
-                    DispatchQueue.global().asyncAfter(deadline: .now() + 1) { tryAddress(attempt + 1, lastError: error ?? URLError(.badServerResponse)) }
-                    return
-                }
-                download(ip: ip, latency: Int(Date().timeIntervalSince(started) * 1000))
-            }.resume()
-        }
-        tryAddress(0, lastError: nil)
     }
 
     private func reload(_ index: Int) {

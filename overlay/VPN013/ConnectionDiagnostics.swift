@@ -68,13 +68,13 @@ final class ConnectionDiagnosticsController: UITableViewController {
                 self.current = sample
                 sample.begin(valid: {
                     manager.connection.status == .connected && manager.connection.connectedDate == since
-                }) { [weak self] screen, redacted in
+                }) { [weak self] reading in
                     guard let self = self, self.nonce == id else { return }
                     let time = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .medium)
-                    self.history.insert(time + "\n" + redacted, at: 0)
+                    self.history.insert(time + "\n" + reading.summary, at: 0)
                     self.history = Array(self.history.prefix(10))
                     self.navigationItem.rightBarButtonItem?.isEnabled = true
-                    self.reset(screen)
+                    self.reset(reading.screen)
                 }
             }
         }
@@ -94,7 +94,7 @@ final class ConnectionDiagnosticsController: UITableViewController {
         section == 0 ? "Текущий маршрут iPhone" : "История на этом экране · без IP"
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        section == 0 ? "Два запроса к Cloudflare. При раздельной маршрутизации они могут пройти вне VPN. Внешний IP относится к первому запросу. При отправке отчёта IP и ключи не передаются." : nil
+        section == 0 ? "Проверка через Cloudflare. Если нет ответа, IP проверяется через ipify, а загрузка — на сайте VPN013. При раздельной маршрутизации запросы могут идти вне VPN. IP относится к службе определения адреса. При отправке отчёта IP и ключи не передаются." : nil
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
@@ -106,22 +106,52 @@ final class ConnectionDiagnosticsController: UITableViewController {
     }
 }
 
-private final class RouteSample: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+
+// The current route is sampled only while the original session remains connected.
+// A secondary transfer is explicitly labelled and never counted as a 1 MB speed test.
+struct VPN013RouteReading {
+    let ip: String?
+    let addressStatus: String
+    let latency: Int?
+    let result: String
+    let received: Int?
+    let mbps: Double?
+    var screen: [String] { [addressStatus, "Внешний IP · " + (ip ?? "не определён"), result] }
+    var summary: String { addressStatus + "\n" + result }
+}
+
+final class RouteSample: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private enum Phase { case address, alternateAddress, body, control }
+    private var phase: Phase = .address
     private var session: URLSession?
     private var valid: (() -> Bool)?
-    private var completion: (([String], String) -> Void)?
-    private var stage = 0
+    private var completion: ((VPN013RouteReading) -> Void)?
     private var received = Data()
     private var started: TimeInterval = 0
     private var address: String?
     private var addressStatus = "Нет результата"
+    private var latency: Int?
     private var badResponse = false
-    private let size = 102400
-    private var limit: Int { stage == 0 ? 4096 : size }
+    private var firstFailure = ""
+    private var remaining = 0
+    private let sweep: Bool
+    init(sweep: Bool = false) {
+        self.sweep = sweep
+        super.init()
+    }
+    private var target: Int { sweep ? 1_000_000 : 102_400 }
+    private var limit: Int {
+        switch phase {
+        case .address, .alternateAddress: return 4096
+        case .body: return target
+        case .control: return 524_288
+        }
+    }
 
-    func begin(valid: @escaping () -> Bool, completion: @escaping ([String], String) -> Void) {
+    func begin(valid: @escaping () -> Bool, completion: @escaping (VPN013RouteReading) -> Void) {
         self.valid = valid
         self.completion = completion
+        remaining = sweep ? 1 : 0
         let config = URLSessionConfiguration.ephemeral
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.urlCache = nil; config.httpCookieStorage = nil; config.urlCredentialStorage = nil
@@ -138,14 +168,22 @@ private final class RouteSample: NSObject, URLSessionDataDelegate, @unchecked Se
     private func request() {
         guard valid?() == true else { return changed() }
         received.removeAll(keepingCapacity: true); badResponse = false
-        let url = stage == 0 ? "https://www.cloudflare.com/cdn-cgi/trace" : "https://speed.cloudflare.com/__down?bytes=102400"
+        let url: String
+        switch phase {
+        case .address: url = "https://www.cloudflare.com/cdn-cgi/trace"
+        case .alternateAddress: url = "https://api.ipify.org"
+        case .body: url = "https://speed.cloudflare.com/__down?bytes=\(target)"
+        case .control: url = "https://vpn013.com/miniapp/app.js"
+        }
         var request = URLRequest(url: URL(string: url)!)
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         started = ProcessInfo.processInfo.systemUptime
         session?.dataTask(with: request).resume()
     }
     private func changed() {
-        completion?(["Подключение изменилось. Повторите проверку."], "Подключение изменилось")
+        completion?(VPN013RouteReading(ip: nil, addressStatus: "Подключение изменилось", latency: nil,
+                                       result: "Повторите проверку.", received: nil, mbps: nil))
         cancel()
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -165,10 +203,13 @@ private final class RouteSample: NSObject, URLSessionDataDelegate, @unchecked Se
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard session === self.session else { return }
         guard valid?() == true else { return changed() }
-        let ms = max(1, Int(((ProcessInfo.processInfo.systemUptime - started) * 1000).rounded()))
-        let success = !badResponse && error == nil && (task.response as? HTTPURLResponse)?.statusCode == 200
+        let seconds = max(0.001, ProcessInfo.processInfo.systemUptime - started)
+        let ms = Int((seconds * 1000).rounded())
+        let http = (task.response as? HTTPURLResponse)?.statusCode
+        let success = !badResponse && error == nil && http == 200
         let reason: String
-        if badResponse { reason = "Неверный ответ" }
+        if let code = http, code != 200 { reason = "HTTP \(code)" }
+        else if badResponse { reason = "Неверный ответ" }
         else {
             switch (error as? URLError)?.code {
             case .cannotFindHost, .dnsLookupFailed: reason = "Ошибка DNS"
@@ -178,24 +219,52 @@ private final class RouteSample: NSObject, URLSessionDataDelegate, @unchecked Se
             default: reason = "HTTPS не подтверждён"
             }
         }
-        if stage == 0 {
-            if success, let text = String(data: received, encoding: .utf8),
-               let line = text.split(separator: "\n").first(where: { $0.hasPrefix("ip=") }) {
-                let value = String(line.dropFirst(3))
+        if phase == .address || phase == .alternateAddress {
+            if success, let text = String(data: received, encoding: .utf8) {
+                let value = phase == .address ?
+                    text.split(separator: "\n").first(where: { $0.hasPrefix("ip=") }).map { String($0.dropFirst(3)) } ?? "" :
+                    text.trimmingCharacters(in: .whitespacesAndNewlines)
                 var v4 = in_addr(), v6 = in6_addr()
                 if !value.utf8.contains(0) && (inet_pton(AF_INET, value, &v4) == 1 || inet_pton(AF_INET6, value, &v6) == 1) {
                     address = value
+                    latency = ms
                 }
             }
-            addressStatus = success ? "HTTPS · \(ms) мс" + (address == nil ? " · IP не получен" : "") : reason
-            stage = 1
+            if address == nil {
+                if phase == .address { phase = .alternateAddress; request(); return }
+                if remaining > 0 {
+                    remaining -= 1; phase = .address
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.request() }
+                    return
+                }
+            }
+            let source = phase == .address ? "Cloudflare" : "ipify"
+            addressStatus = address == nil ? "Внешний IP · " + (success ? "Неверный ответ" : reason) :
+                "HTTPS · \(ms) мс · \(source)"
+            phase = .body
             request()
-        } else {
-            let count = received.count
-            let result = (success && count == size) ? "100 КиБ получено · \(ms) мс" :
-                "\(count) из \(size) байт · " + (success ? "Неполный ответ" : reason)
-            completion?([addressStatus, "Внешний IP · " + (address ?? "не определён"), result], addressStatus + "\n" + result)
-            cancel()
+            return
         }
+        let count = received.count
+        let control = phase == .control
+        let accepted = VPN013TransferPolicy.accepts(size: count, target: target, control: control,
+            validResponse: success, mime: task.response?.mimeType)
+        if !accepted && !control {
+            firstFailure = "Cloudflare · " + (success ? "Неполный ответ" : reason) + " · \(count) из \(target) байт"
+            phase = .control
+            request()
+            return
+        }
+        let detail: String
+        if control {
+            let status = accepted ? "\(count) байт за \(ms) мс" : (success ? "Ответ не прошёл проверку" : reason)
+            detail = firstFailure + "\nПовтор на сайте · " + status
+        } else {
+            detail = (sweep ? "1 МБ" : "100 КиБ") + " получено · \(ms) мс"
+        }
+        let speed = accepted && sweep && !control ? Double(count) * 8 / seconds / 1_000_000 : nil
+        completion?(VPN013RouteReading(ip: address, addressStatus: addressStatus, latency: latency,
+                                       result: detail, received: accepted ? count : nil, mbps: speed))
+        cancel()
     }
 }

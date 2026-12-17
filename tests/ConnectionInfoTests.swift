@@ -45,6 +45,16 @@ import Foundation
             check(!result.verified(at: now), "untrusted state")
             check(!result.summary(at: now).hasPrefix("Трафик проверен"), "no green UI")
         }
+        func body(_ n: Int, control: Bool = false, good: Bool = true, type: String = "text/javascript", target: Int = 102400) -> Bool {
+            VPN013TransferPolicy.accepts(size: n, target: target, control: control, validResponse: good, mime: type)
+        }
+        check(body(102400) && body(1000000, target: 1000000), "only exact primary lengths")
+        check(!body(16000) && !body(102401) && !body(900000, target: 1000000), "incomplete and oversized")
+        check(!body(102400, good: false) && !body(102400, type: "text/html"), "no HTTP or captive errors")
+        check(body(144026, control: true), "independent site transfer")
+        check(!body(144026, control: true, good: false), "partial response rejected")
+        check(!body(144026, control: true, type: "text/html"), "reject portals")
+        check(!body(524289, control: true) && !body(102399, control: true), "site limits")
         print("Subscription filter and HTTPS status: \(count) checks passed")
     }
 }

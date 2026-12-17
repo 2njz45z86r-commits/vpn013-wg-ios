@@ -35,3 +35,14 @@ struct VPN013TunnelCheck {
         return "Трафик проверен · HTTPS" + latency + " · " + time
     }
 }
+
+enum VPN013TransferPolicy {
+    static func accepts(size: Int, target: Int, control: Bool, validResponse: Bool, mime: String?) -> Bool {
+        guard validResponse, target == 102_400 || target == 1_000_000 else { return false }
+        if control {
+            return (102_400...524_288).contains(size) &&
+                ["text/javascript", "application/javascript"].contains(mime?.lowercased() ?? "")
+        }
+        return size == target && mime?.lowercased() != "text/html"
+    }
+}
