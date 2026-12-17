@@ -23,7 +23,7 @@ env = dict(os.environ, GOTOOLCHAIN='local', GOSUMDB='sum.golang.org', GOPROXY='h
 try:
     version = subprocess.check_output(['go', 'version'], env=env, text=True).strip()
     directive = next(line.split()[1] for line in (root / 'go.mod').read_text().splitlines() if line.startswith('go '))
-    required_go = 'go1.26.11' if directive == '1.26.11' else 'go1.26.10'
+    required_go = 'go' + directive if directive in ('1.26.11', '1.26.12') else 'go1.26.10'
     assert version.split()[2] == required_go
     with tempfile.TemporaryDirectory(prefix='r013-security-', dir=os.environ.get('RUNNER_TEMP')) as temporary:
         install_env = dict(env, GOBIN=temporary)

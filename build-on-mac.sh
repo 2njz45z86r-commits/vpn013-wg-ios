@@ -9,7 +9,7 @@ cat build/review/private-profile-cleanup-tests.txt
 python3 - <<'PY'
 import hashlib,json,os,platform,tarfile,time,urllib.error,urllib.request
 from pathlib import Path
-if os.popen('go version 2>/dev/null').read().split()[2:3] and 'go1.26.11' in os.popen('go version').read():
+if os.popen('go version 2>/dev/null').read().split()[2:3] and 'go1.26.12' in os.popen('go version').read():
  print('Go 1.26 installed')
 else:
  # A transient metadata outage must not discard an otherwise valid run.
@@ -24,12 +24,12 @@ else:
    if error.code not in (429, 500, 502, 503, 504) or attempt == 3: raise
    print(f'Go metadata temporarily unavailable (HTTP {error.code}); retrying',flush=True)
    time.sleep(2 ** (attempt + 1))
- release=next(x for x in data if x['version']=='go1.26.11')
+ release=next(x for x in data if x['version']=='go1.26.12')
  arch='arm64' if platform.machine()=='arm64' else 'amd64'
  f=next(f for f in release['files'] if f['os']=='darwin' and f['arch']==arch and f['kind']=='archive')
- # Pinned in the repository (Go 1.26.11 release metadata checked on 2026-11-29),
+ # Pinned in the repository (Go 1.26.12 release metadata checked on 2026-12-17),
  # so the toolchain no longer depends only on the metadata endpoint it was downloaded from.
- pinned={'amd64':'394baae971332f2bc783d6e2004ae57101479bd3b06ed8209a3fe3570d4ce498','arm64':'e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57'}
+ pinned={'amd64':'2fe7122cfcb50fd1e41e804402900c9ff142bd00aa9e4ffaa0de4f0340b0b5e6','arm64':'8b4ad658d0e26c675a8ea1577dd19720e0abaa71d1b74745fb780e271889674d'}
  assert f['sha256']==pinned[arch]
  path=Path('build/go.tgz');urllib.request.urlretrieve('https://go.dev/dl/'+f['filename'],path)
  assert hashlib.sha256(path.read_bytes()).hexdigest()==f['sha256']
@@ -45,7 +45,7 @@ python3 - <<'PY'
 from pathlib import Path
 source=Path('../../overlay')
 files=[p for p in source.rglob('*') if p.is_file()]
-assert len(files)==128, 'Unexpected source overlay'
+assert len(files)==131, 'Unexpected source overlay'
 for p in files:
  assert not p.is_symlink(), 'Source overlay must not contain symbolic links'
  target=Path(p.relative_to(source)); target.parent.mkdir(parents=True,exist_ok=True)
@@ -64,7 +64,7 @@ cp ../proxy-fd/proxy-tun-provenance.json ../../build/review/proxy-tun-provenance
 swiftc VPN013/AutoFailoverPolicy.swift VPN013/tests/main.swift -o ../../build/test-auto-policy
 ../../build/test-auto-policy > ../../build/review/policy-tests.txt
 cat ../../build/review/policy-tests.txt
-swiftc -D R013_AUTO_LIFECYCLE_TESTING VPN013/AutoFailoverPolicy.swift VPN013/AutoTunnelController.swift ../../tests/AutoControllerLifecycleTests.swift -o ../../build/test-auto-controller-lifecycle
+swiftc -D R013_AUTO_LIFECYCLE_TESTING VPN013/AutoFailoverPolicy.swift VPN013/TunnelCheck.swift VPN013/AutoTunnelController.swift ../../tests/AutoControllerLifecycleTests.swift -o ../../build/test-auto-controller-lifecycle
 ../../build/test-auto-controller-lifecycle > ../../build/review/auto-controller-lifecycle-tests.txt
 cat ../../build/review/auto-controller-lifecycle-tests.txt
 swiftc VPN013/PrivateTunnelStore.swift VPN013/tests/PrivateStorageTests.swift -o ../../build/test-private-storage

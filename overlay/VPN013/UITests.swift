@@ -1284,6 +1284,24 @@ final class AutoTunnelUITests:XCTestCase {
         XCTAssertTrue(fixture.waitForExistence(timeout: 10)); fixture.tap()
         XCTAssertTrue(app.alerts["Проверка подписок пройдена"].waitForExistence(timeout: 25))
         capture("subscription-roster-restoration-and-source-isolation-synthetic-no-network")
+        app.alerts.buttons["Понятно"].tap()
+        let filter = app.buttons["vpn013.proxy.subscription-filter"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        func selectGroup(_ title: String, count: Int) {
+            filter.tap()
+            let option = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+            let header = app.staticTexts["vpn013.proxy.profile-count"]
+            let updated = NSPredicate(format: "label == %@", "VLESS · " + String(count))
+            expectation(for: updated, evaluatedWith: header)
+            waitForExpectations(timeout: 5)
+        }
+        selectGroup("Добавлены вручную · 1", count: 1)
+        XCTAssertTrue(app.staticTexts["Personal preserved"].exists)
+        XCTAssertFalse(app.staticTexts["Country 0"].exists)
+        selectGroup("Все профили · 19", count: 19)
+        XCTAssertFalse(app.staticTexts["vpn013.proxy.tunnel-check"].exists)
     }
 
     func testProxyMissingRuntimeNeverDisplaysAutomaticSeedAsCurrentServer() {

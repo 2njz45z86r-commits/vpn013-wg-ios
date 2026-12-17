@@ -15,6 +15,7 @@ class SettingsTableViewController: UITableViewController {
         case routing
         case refreshConfigurations
         case updateApplication
+        case checkConnection
         case checkConfigurations
 
         var localizedUIString: String {
@@ -27,6 +28,7 @@ class SettingsTableViewController: UITableViewController {
             case .routing: return "Маршрутизация"
             case .refreshConfigurations: return "Обновить конфигурации"
             case .updateApplication: return "Проверить обновление приложения"
+            case .checkConnection: return "Проверить соединение"
             case .checkConfigurations: return "Проверить все конфигурации"
             }
         }
@@ -34,7 +36,7 @@ class SettingsTableViewController: UITableViewController {
 
     let settingsFieldsBySection: [[SettingsFields]] = [
         [.iosAppVersion, .goBackendVersion, .updateApplication],
-        [.routing, .refreshConfigurations, .checkConfigurations],
+        [.routing, .refreshConfigurations, .checkConnection, .checkConfigurations],
         [.exportZipArchive],
         [.viewLog],
         [.inviteFriend]
@@ -275,6 +277,15 @@ extension SettingsTableViewController {
                     }
                 } else if field == .refreshConfigurations { self.refreshConfigurations() }
                 else { self.checkApplicationUpdate() }
+            }
+            return cell
+        } else if field == .checkConnection {
+            let cell: ButtonCell = tableView.dequeueReusableCell(for: indexPath)
+            cell.buttonText = field.localizedUIString
+            cell.button.accessibilityIdentifier = "vpn013.settings.check-connection"
+            cell.button.isEnabled = true
+            cell.onTapped = { [weak self] in
+                self?.navigationController?.pushViewController(ConnectionDiagnosticsController(style: .insetGrouped), animated: true)
             }
             return cell
         } else if field == .checkConfigurations {

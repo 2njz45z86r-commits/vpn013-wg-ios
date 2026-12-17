@@ -170,6 +170,21 @@ import Foundation
         wrong = live; wrong.httpsMilliseconds = -1
         let negativeTime = try JSONEncoder().encode(wrong)
         check(ProxyTraffic.validated(negativeTime, payload: livePayload) == nil, "negative latency is not presented")
+        var checked = live
+        checked.automatic = true
+        checked.httpsCheckedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        checked.httpsResponded = true
+        let timestamped = try JSONEncoder().encode(checked)
+        check(ProxyTraffic.validated(timestamped, payload: livePayload)?.httpsCheckedAt == checked.httpsCheckedAt, "probe time survives IPC")
+        checked.httpsResponded = nil
+        let incomplete = try JSONEncoder().encode(checked)
+        check(ProxyTraffic.validated(incomplete, payload: livePayload) == nil, "incomplete check")
+        checked.httpsResponded = false
+        let conflicting = try JSONEncoder().encode(checked)
+        check(ProxyTraffic.validated(conflicting, payload: livePayload) == nil, "negative result cannot retain latency")
+        checked.httpsMilliseconds = nil
+        let failedProbe = try JSONEncoder().encode(checked)
+        check(ProxyTraffic.validated(failedProbe, payload: livePayload)?.httpsResponded == false, "failed probe preserves counters")
         let stopped = try JSONEncoder().encode(ProxyTraffic(running: false, rx: 0, tx: 0))
         check(ProxyTraffic.validated(stopped, payload: livePayload) == nil, "stopped core cannot prove a current endpoint")
         check(ProxyTraffic.validated(Data(repeating: 0, count: 4096), payload: livePayload) == nil, "statistics IPC remains bounded")

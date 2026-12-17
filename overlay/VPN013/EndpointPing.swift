@@ -4,7 +4,14 @@ import Darwin
 
 enum EndpointPingResult: Equatable {
     case milliseconds(Double)
+    case tcpMilliseconds(Double)
     case noReply
+    var answered: Bool {
+        switch self {
+        case .milliseconds, .tcpMilliseconds: return true
+        default: return false
+        }
+    }
     case unresolved
     case unavailable
     case cancelled
@@ -12,6 +19,7 @@ enum EndpointPingResult: Equatable {
     var text: String {
         switch self {
         case .milliseconds(let value): return "\(max(1, Int(value.rounded()))) мс"
+        case .tcpMilliseconds(let value): return "TCP \(max(1, Int(value.rounded()))) мс"
         case .noReply: return "Нет ответа"
         case .unresolved: return "Ошибка DNS"
         case .unavailable: return "Недоступно"
@@ -95,7 +103,7 @@ final class EndpointPingCancellation {
 /// No WireGuard key, VPN configuration or credential is sent. This measures the
 /// address over the current OS route, not the health of the AWG service/UDP port.
 enum EndpointPingProbe {
-    static func measure(host: String, timeout: TimeInterval = 3,
+    static func measure(host: String, tcpPort: UInt16? = nil, timeout: TimeInterval = 3,
                         cancellation: EndpointPingCancellation) -> EndpointPingResult {
         if cancellation.isCancelled { return .cancelled }
         var hints = addrinfo()
@@ -115,7 +123,7 @@ enum EndpointPingProbe {
             current = entry.ai_next
         }
         guard !addresses.isEmpty else { return .unresolved }
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        let deadline = ProcessInfo.processInfo.systemUptime + (tcpPort == nil ? timeout : timeout * 0.55)
         var failure = EndpointPingResult.unavailable
         for (index, address) in addresses.enumerated() {
             if cancellation.isCancelled { return .cancelled }
@@ -127,7 +135,55 @@ enum EndpointPingProbe {
             if measured == .cancelled { return measured }
             if measured == .noReply { failure = .noReply }
         }
+        if let port = tcpPort, port > 0 {
+            let until = ProcessInfo.processInfo.systemUptime + timeout * 0.45
+            for (index, address) in addresses.enumerated() {
+                if cancellation.isCancelled { return .cancelled }
+                let budget = (until - ProcessInfo.processInfo.systemUptime) / Double(addresses.count - index)
+                if budget <= 0 { break }
+                if let ms = tcp(address, port, budget, cancellation) { return .tcpMilliseconds(ms) }
+            }
+        }
         return failure
+    }
+
+    // Manual measurements only. Reuse the resolved address. Never send user data.
+    private static func tcp(_ address: (Int32, Data), _ port: UInt16, _ budget: TimeInterval,
+                            _ token: EndpointPingCancellation) -> Double? {
+        var storage = sockaddr_storage()
+        let size = address.1.count
+        guard size <= MemoryLayout.size(ofValue: storage) else { return nil }
+        _ = withUnsafeMutableBytes(of: &storage) { address.1.copyBytes(to: $0) }
+        let descriptor = socket(address.0, SOCK_STREAM, IPPROTO_TCP)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        guard fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0 else { return nil }
+        let started = ProcessInfo.processInfo.systemUptime
+        let result: Int32 = withUnsafeMutablePointer(to: &storage) { pointer in
+            if address.0 == AF_INET && size == MemoryLayout<sockaddr_in>.size {
+                pointer.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_port = port.bigEndian }
+            } else if address.0 == AF_INET6 && size == MemoryLayout<sockaddr_in6>.size {
+                pointer.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_port = port.bigEndian }
+            } else { return -2 }
+            return pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(descriptor, $0, socklen_t(size))
+            }
+        }
+        if result == -1 && errno == EINPROGRESS {
+            var item = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+            while !token.isCancelled {
+                let remaining = budget - (ProcessInfo.processInfo.systemUptime - started)
+                guard remaining > 0 else { return nil }
+                let ready = poll(&item, 1, Int32(min(50, max(1, remaining * 1000))))
+                if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+                var error: Int32 = 0
+                var length = socklen_t(MemoryLayout<Int32>.size)
+                guard ready > 0, item.revents & Int16(POLLOUT) != 0,
+                      getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &error, &length) == 0, error == 0 else { return nil }
+                break
+            }
+        } else if result != 0 { return nil }
+        return token.isCancelled ? nil : (ProcessInfo.processInfo.systemUptime - started) * 1000
     }
 
     private static func echo(address: (Int32, Data), timeout: TimeInterval,
@@ -190,7 +246,8 @@ final class EndpointPingCoordinator {
         watchdog?.cancel(); watchdog = nil; generation = UUID()
     }
 
-    func start(hosts: [String], update: @escaping (String, EndpointPingResult) -> Void,
+    func start(hosts: [String], targets: [String: (host: String, port: UInt16?)] = [:],
+               update: @escaping (String, EndpointPingResult) -> Void,
                completion: @escaping () -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
         cancel()
@@ -222,7 +279,8 @@ final class EndpointPingCoordinator {
                     guard !token.isCancelled else { return }
                 }
                 #endif
-                let result = EndpointPingProbe.measure(host: host, timeout: self?.probeTimeout ?? 3, cancellation: token)
+                let target = targets[host]
+                let result = EndpointPingProbe.measure(host: target?.host ?? host, tcpPort: target?.port, timeout: self?.probeTimeout ?? 3, cancellation: token)
                 DispatchQueue.main.async {
                     guard self?.generation == stamp else { return }
                     finish(host, result)

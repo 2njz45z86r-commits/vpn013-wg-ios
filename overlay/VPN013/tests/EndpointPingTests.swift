@@ -26,6 +26,10 @@ struct EndpointPingTests {
     }
 
     static func main() {
+        check(EndpointPingResult.tcpMilliseconds(42.3).text == "TCP 42 мс", "Identify a TCP measurement")
+        check(EndpointPingResult.tcpMilliseconds(1).answered && !EndpointPingResult.unresolved.answered, "Do not count DNS errors")
+        check(EndpointPingRanking.order(hosts: ["one", "two"], measurements: ["two": .tcpMilliseconds(1)]) == [0, 1],
+              "TCP alone never changes automatic ranking")
         let hosts: [String?] = ["slow.example", "fast.example", "blocked.example", "fast.example", nil, "invalid.example"]
         check(EndpointPingRanking.order(hosts: hosts, measurements: [:]) == [0, 1, 2, 3, 4, 5], "No echo replies preserve all fallback candidates")
         let timings: [String: EndpointPingResult] = ["slow.example": .milliseconds(120), "fast.example": .milliseconds(20),

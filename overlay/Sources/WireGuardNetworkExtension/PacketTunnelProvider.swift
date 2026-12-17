@@ -317,6 +317,14 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
+    override func wake() {
+        super.wake()
+        DispatchQueue.main.async { [weak self] in
+            self?.automatic?.recheckNetwork()
+            self?.proxyAdapter?.recheckNetwork()
+        }
+    }
+
     override func
     stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         if crossProtocol != nil || crossResolver != nil || crossStopping || crossEngine != nil {
@@ -590,15 +598,15 @@ extension PacketTunnelProvider {
         let group = plan.groups[coordinator.selection.current]
         let token = localStatisticsEpoch
         let connectionRevision = coordinator.revision
-        let encode: (String, String?, String, UInt64?, UInt64?, Date?) -> Void = { name, endpoint, phase, rx, tx, handshake in
+        let encode: (String, String?, String, UInt64?, UInt64?, Date?, Bool) -> Void = { name, endpoint, phase, rx, tx, handshake, fresh in
             guard self.localStatisticsEpoch == token, self.crossProtocol === coordinator,
                   coordinator.revision == connectionRevision else { completion(nil); return }
             completion(try? JSONEncoder().encode(CrossProtocolRuntime(schema: 1, kind: group.kind, name: name,
                 endpoint: endpoint, phase: phase, received: rx, sent: tx, handshake: handshake,
-                automaticEnabled: coordinator.selection.enabled, trafficVerified: coordinator.trafficConfirmed)))
+                automaticEnabled: coordinator.selection.enabled, trafficVerified: fresh && coordinator.selection.enabled)))
         }
         guard case .running = coordinator.phase else {
-            encode(group.name, nil, "Переключение конфигурации", nil, nil, nil); return
+            encode(group.name, nil, "Переключение конфигурации", nil, nil, nil, false); return
         }
         let selection = coordinator.selection.current
         if let proxy = proxyAdapter {
@@ -607,9 +615,12 @@ extension PacketTunnelProvider {
                     guard coordinator.phase == .running(selection), let data = data,
                           let value = try? JSONDecoder().decode(ProxyTraffic.self, from: data), value.running,
                           value.rx >= 0, value.tx >= 0 else { completion(nil); return }
+                    let now = Date()
+                    let check = VPN013TunnelCheck(checkedAt: value.httpsCheckedAt,
+                        responded: value.httpsResponded, milliseconds: value.httpsMilliseconds)
                     encode(value.selectedName ?? group.name, value.selectedEndpoint,
-                        coordinator.trafficConfirmed ? "VPN-трафик подтверждён" : "Проверка VPN-трафика",
-                        UInt64(value.rx), UInt64(value.tx), nil)
+                        check.summary(at: now), UInt64(value.rx), UInt64(value.tx), nil,
+                        value.automatic == true && check.verified(at: now))
                 }
             }
         } else if let configuration = automatic?.currentConfiguration {
@@ -619,7 +630,8 @@ extension PacketTunnelProvider {
                     guard coordinator.phase == .running(selection), self.automatic?.connectionRevision == revision else { completion(nil); return }
                     let stats = VPN013ConnectionSnapshot.Statistics.parse(runtime)
                     encode(configuration.name ?? group.name, configuration.peers.first?.endpoint?.stringRepresentation,
-                        self.automatic?.phase ?? "Проверка VPN-трафика", stats.received, stats.sent, stats.handshake)
+                        self.automatic?.phase ?? "Проверка VPN-трафика", stats.received, stats.sent, stats.handshake,
+                        self.automatic?.hasFreshResponse == true)
                 }
             }
         } else { completion(nil) }

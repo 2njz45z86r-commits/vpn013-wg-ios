@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import NetworkExtension
+import Network
 
 /// All state and scheduling live in the extension's main queue. Candidate probes
 /// use a separate serial queue: no TUN ownership, no host app timer, no fake ping.
@@ -23,9 +24,12 @@ final class ProxyPacketAdapter {
     private var connectionRevision = UUID()
     private var trafficOverflow = false
     private var enabled = false
+    private var monitor: NWPathMonitor?
+    private var pathKind: Int?
+    private var online = true
     private var applying = false
     private var failures = 0
-    private var latency: Double?
+    private var lastCheck: (at: Date, responded: Bool, latency: Double?)?
     private var lastSwitch: TimeInterval = 0
     private var nextComparison: TimeInterval = 0
     private var carriedRX: Int64 = 0
@@ -36,6 +40,22 @@ final class ProxyPacketAdapter {
         dispatchPrecondition(condition: .onQueue(.main))
         do { try value.validate() } catch { completion(PacketTunnelProviderError.savedProtocolConfigurationIsInvalid); return }
         let token = UUID(); epoch = token; payload = value; pending = completion; enabled = (value.automaticEnabled ?? false) || value.profile.panelAlternatives != nil
+        let monitor = NWPathMonitor()
+        self.monitor?.cancel(); self.monitor = monitor
+        online = true; pathKind = nil
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self = self, self.epoch == token else { return }
+            let kind = path.usesInterfaceType(.wifi) ? 1 : path.usesInterfaceType(.cellular) ? 2 :
+                path.usesInterfaceType(.wiredEthernet) ? 3 : 0
+            let available = path.status == .satisfied
+            let changed = self.pathKind.map { $0 != kind } ?? false
+            self.pathKind = kind
+            if available != self.online || (available && changed) {
+                self.online = available
+                self.recheckNetwork()
+            }
+        }
+        monitor.start(queue: .main)
         let timeout = DispatchWorkItem { [weak self] in
             guard let self = self, self.epoch == token, self.pending != nil else { return }
             let done = self.pending; self.pending = nil
@@ -53,7 +73,7 @@ final class ProxyPacketAdapter {
                 guard hosts.count == profile.additionalEndpoints.count else { return nil }
                 return preResolved[profile.host] ?? ProxySinglePacketAdapter.resolve(profile.host, port: profile.port)
             }
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [secondary] in
                 guard self.epoch == token else { return }; self.resolved = addresses; self.additional = secondary
                 let current = value.candidates.firstIndex { $0.id == value.profile.id } ?? 0
                 guard value.profile.panelAlternatives != nil else {
@@ -100,18 +120,26 @@ final class ProxyPacketAdapter {
         primary.start(value.selecting(index), resolvedHost: host, additionalHosts: additional[index], excludedHosts: resolved.compactMap { $0 } + additional.flatMap { $0.values }) { error in
             guard self.epoch == token else { return }; self.applying = false
             if error == nil {
-                self.selected = index; self.failures = 0; self.latency = nil
+                self.selected = index; self.failures = 0; self.lastCheck = nil
                 self.lastSwitch = ProcessInfo.processInfo.systemUptime; self.nextComparison = self.lastSwitch + AutomaticSelection.checkInterval
                 self.schedule(after: 8)
             }
             completion(error)
         }
     }
+    func recheckNetwork() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard enabled, !applying, pending == nil, payload != nil else { return }
+        lastCheck = nil; failures = 0; probeGeneration = UUID()
+        timer?.cancel(); timer = nil
+        _ = R013ProxyProbeReset()
+        if online { schedule(after: 2) }
+    }
     func setAutomaticEnabled(_ value: Bool) {
         dispatchPrecondition(condition: .onQueue(.main))
         let shouldSelect = value || payload?.profile.panelAlternatives != nil
         guard enabled != shouldSelect else { return }
-        enabled = shouldSelect; probeGeneration = UUID(); timer?.cancel(); timer = nil; _ = R013ProxyProbeReset()
+        enabled = shouldSelect; lastCheck = nil; probeGeneration = UUID(); timer?.cancel(); timer = nil; _ = R013ProxyProbeReset()
         if shouldSelect { schedule(after: 1) }
     }
     private func schedule(after seconds: TimeInterval) {
@@ -121,7 +149,7 @@ final class ProxyPacketAdapter {
         timer = item; DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
     }
     private func check(_ token: UUID) {
-        guard enabled, !applying, epoch == token, let value = payload else { return }
+        guard enabled, online, !applying, epoch == token, let value = payload else { return }
         let current = selected; let comparisonDue = ProcessInfo.processInfo.systemUptime >= nextComparison
         let compare = comparisonDue || failures >= 1
         let order = [current] + (compare ? value.candidates.indices.filter { $0 != current } : [])
@@ -135,17 +163,29 @@ final class ProxyPacketAdapter {
             var secondaryVerified = false
             for (index, text) in configurations {
                 let ms = index == current ? R013ActiveProxyProbe(probeEpoch, 0) : text.withCString { R013ProxyProbe($0, probeEpoch) }
-                if index == current && !(ms.isFinite && ms >= 0) {
-                    secondaryVerified = R013ActiveProxyProbe(probeEpoch, 1) >= 0
+                if index == current {
+                    // Timestamp only the active outbound, before comparing other candidates.
+                    var measured = ms
+                    if !(ms.isFinite && ms >= 0) {
+                        measured = R013ActiveProxyProbe(probeEpoch, 1)
+                        secondaryVerified = measured.isFinite && measured >= 0
+                    }
+                    let ok = measured.isFinite && measured >= 0
+                    let sample = (at: Date(), responded: ok, latency: ok && measured <= 60_000 ? measured : nil)
+                    DispatchQueue.main.async {
+                        guard self.epoch == token, self.probeGeneration == generation, self.enabled,
+                              !self.applying, self.selected == current else { return }
+                        self.lastCheck = sample
+                    }
                 }
                 if ms.isFinite && ms >= 0 { samples.append(AutomaticLatencySample(index: index, milliseconds: ms, metric: .tunneledHTTP)) }
             }
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [samples, secondaryVerified] in
                 guard self.epoch == token, self.probeGeneration == generation, self.enabled, !self.applying else { return }
                 let currentSample = samples.first { $0.index == current }
                 let currentVerified = currentSample != nil || secondaryVerified
                 if currentVerified { self.onVerifiedTraffic?() }
-                self.latency = currentSample?.milliseconds; self.failures = currentVerified ? 0 : self.failures + 1
+                self.failures = currentVerified ? 0 : self.failures + 1
                 let now = ProcessInfo.processInfo.systemUptime
                 if self.failures >= 2, samples.isEmpty, self.onExhausted?() == true { return }
                 if comparisonDue { repeat { self.nextComparison += AutomaticSelection.checkInterval } while self.nextComparison <= now }
@@ -183,7 +223,8 @@ final class ProxyPacketAdapter {
     }
     func stop(completion: @escaping () -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
-        epoch = UUID(); enabled = false; timer?.cancel(); timer = nil
+        monitor?.cancel(); monitor = nil
+        epoch = UUID(); enabled = false; lastCheck = nil; timer?.cancel(); timer = nil
         _ = R013ProxyProbeReset(); finish(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
         primary.stop(completion: completion)
     }
@@ -199,12 +240,21 @@ final class ProxyPacketAdapter {
                 let rx = value.rx.addingReportingOverflow(self.carriedRX), tx = value.tx.addingReportingOverflow(self.carriedTX)
                 guard !rx.overflow, !tx.overflow else { completion(nil); return }
                 value.rx = rx.partialValue; value.tx = tx.partialValue
-                value.selectedName = profile.name; value.selectedEndpoint = profile.endpoint; value.automatic = self.enabled; value.httpsMilliseconds = self.latency
+                value.selectedName = profile.name; value.selectedEndpoint = profile.endpoint; value.automatic = self.enabled
+                value.httpsMilliseconds = self.lastCheck?.latency
+                value.httpsResponded = self.lastCheck?.responded
+                value.httpsCheckedAt = self.lastCheck?.at
                 completion(try? JSONEncoder().encode(value))
             }
         }
     }
     #if R013_PROXY_AUTO_TESTING
+    func checkForTesting(comparing: Bool, finished: @escaping () -> Void) {
+        timer?.cancel(); timer = nil
+        if comparing { nextComparison = ProcessInfo.processInfo.systemUptime }
+        check(epoch)
+        probes.async { DispatchQueue.main.async { finished() } }
+    }
     var selectedForTesting: Int { selected }
     var checkingForTesting: Bool { timer != nil }
     func switchForTesting(_ index: Int) { switchTo(index, token: epoch) }

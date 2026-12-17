@@ -28,3 +28,6 @@ xcrun swiftc -swift-version 5 "$root/overlay/VPN013/LocalStatistics.swift" "$roo
 
 xcrun swiftc -parse-as-library -swift-version 5 "$root/overlay/VPN013/TrafficDisplay.swift" "$root/tests/TrafficDisplayTests.swift" -o "$target/traffic"
 "$target/traffic"
+
+xcrun swiftc -parse-as-library -swift-version 5 "$root/overlay/VPN013/SubscriptionFilter.swift" "$root/overlay/VPN013/TunnelCheck.swift" "$root/tests/ConnectionInfoTests.swift" -o "$target/connection-info"
+"$target/connection-info"

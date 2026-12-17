@@ -19,12 +19,22 @@ final class AutoTunnelController {
     private var probe: TunnelHTTPSProbe?
     private var epoch = 0
     private var networkAvailable = true
+    private var pathKind: Int?
     private var installedIndex: Int
     private var applying = false
     private var enabled = true
     var automaticEnabled: Bool { enabled }
     private var pausePending = false
-    private(set) var phase = "Проверка соединения"
+    private var phaseText = "Проверка соединения"
+    private var latestCheck: VPN013TunnelCheck?
+    private var retryText = ""
+    private(set) var phase: String {
+        get { latestCheck.map { $0.summary(at: Date()) + retryText } ?? phaseText }
+        set { phaseText = newValue; latestCheck = nil }
+    }
+    var hasFreshResponse: Bool {
+        enabled && !applying && networkAvailable && latestCheck?.verified(at: Date()) == true
+    }
     var activeName: String { configuredCandidates[installedIndex].name ?? "Сервер" }
     var currentConfiguration: TunnelConfiguration? { applying ? nil : configuredCandidates[installedIndex] }
     var connectionRevision: Int { epoch }
@@ -44,12 +54,13 @@ final class AutoTunnelController {
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self = self, self.policy.running, self.enabled else { return }
             let available = path.status == .satisfied
-            if available != self.networkAvailable {
+            let kind = path.usesInterfaceType(.wifi) ? 1 : path.usesInterfaceType(.cellular) ? 2 :
+                path.usesInterfaceType(.wiredEthernet) ? 3 : 0
+            let changed = self.pathKind.map { $0 != kind } ?? false
+            self.pathKind = kind
+            if available != self.networkAvailable || (available && changed) {
                 self.networkAvailable = available
-                if self.applying { return } // Backend restart can briefly change the default path.
-                self.epoch += 1; self.probe?.cancel(); self.probe = nil
-                self.phase = available ? "Проверка после смены сети" : "Ожидание сети"
-                self.schedule(after: available ? 10 : 15)
+                self.recheckNetwork()
             }
         }
         monitor.start(queue: .main)
@@ -81,9 +92,18 @@ final class AutoTunnelController {
             phase = "Авто выключено · выбранный сервер"
         }
     }
+    func recheckNetwork() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard policy.running, enabled, !applying else { return }
+        latestCheck = nil
+        epoch += 1
+        probe?.cancel(); probe = nil
+        phase = networkAvailable ? "Проверка связи" : "Ожидание сети"
+        schedule(after: networkAvailable ? 2 : 15)
+    }
     func stop() {
         dispatchPrecondition(condition: .onQueue(.main))
-        epoch += 1; policy.stop(); timer?.cancel(); timer = nil; hourly?.stop()
+        latestCheck = nil; epoch += 1; policy.stop(); timer?.cancel(); timer = nil; hourly?.stop()
         applying=false;provider?.reasserting=false
         probe?.cancel(); probe = nil; pathMonitor?.cancel(); pathMonitor = nil
     }
@@ -114,14 +134,20 @@ final class AutoTunnelController {
             switch self.policy.record(healthy: healthy, networkAvailable: self.networkAvailable, latencyMilliseconds: latency) {
             case .stay:
                 self.cycleHadTraffic = false
-                self.phase = latency.map { "Трафик проверен · \(Int($0)) мс" } ?? "Трафик проверен"
+                self.retryText = ""
+                self.latestCheck = VPN013TunnelCheck(checkedAt: Date(), responded: healthy, milliseconds: latency)
                 self.schedule(after: 15)
             case .wait(let seconds):
                 if seconds == 60 {
                     let failedCycle = !self.cycleHadTraffic; self.cycleHadTraffic = false
                     if failedCycle, self.onExhausted?() == true { return }
                 }
-                self.phase = seconds == 60 ? "Все серверы проверены. Повтор через минуту" : "Повторная проверка"
+                if !self.networkAvailable {
+                    self.phase = "Ожидание сети"
+                } else {
+                    self.retryText = seconds == 60 ? " · Повтор через минуту" : " · Повторная проверка"
+                    self.latestCheck = VPN013TunnelCheck(checkedAt: Date(), responded: healthy, milliseconds: latency)
+                }
                 self.schedule(after: seconds)
             case .switchTo(let index):
                 self.applyCandidate(index)

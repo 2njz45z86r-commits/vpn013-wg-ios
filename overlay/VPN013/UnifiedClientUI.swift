@@ -3,6 +3,18 @@ import UIKit
 import NetworkExtension
 import UniformTypeIdentifiers
 
+private extension ProxyProfile {
+    var diagnosticPort: UInt16? {
+        switch transport {
+        case .tuic, .hysteria: return nil
+        case .xhttp where alpn.contains("h3"): return nil
+        case .tcp, .ws, .grpc, .xhttp, .httpupgrade: return port
+        }
+    }
+    var diagnosticKey: String { diagnosticPort == nil ? "udp/" + host : "tcp/" + endpoint }
+    var diagnosticTarget: (host: String, port: UInt16?) { (host, diagnosticPort) }
+}
+
 private func proxyLabel(_ text: String, style: UIFont.TextStyle = .body) -> UILabel {
     let label = UILabel(); label.text = text; label.numberOfLines = 0
     label.font = .preferredFont(forTextStyle: style); label.adjustsFontForContentSizeCategory = true
@@ -228,16 +240,18 @@ enum VPN013SettingsPresentation {
 final class ProxyRoutingProfilesViewController: UITableViewController {
     private let kind: VPN013ConnectionKind?
     private let forDeletion: Bool
+    private let scope: VPN013ProfileScope
     private var removing = false
     private var selected = Set<UUID>()
     private let selectAll = UIButton(type: .system)
     private var nextButton: UIBarButtonItem!
     private var entries: [ProxyProfilesManager.Entry] {
         ProxyProfilesManager.shared.entries.filter { entry in
-            (kind == nil || entry.value.profile.source.tabKind == kind?.tabKind) && (!forDeletion || !entry.inOperation)
+            (kind == nil || entry.value.profile.source.tabKind == kind?.tabKind) && scope.includes(entry.value.subscriptionID) && (!forDeletion || !entry.inOperation)
         }
     }
-    init(kind: VPN013ConnectionKind?, forDeletion: Bool = false) {
+    init(kind: VPN013ConnectionKind?, forDeletion: Bool = false, scope: VPN013ProfileScope = .all) {
+        self.scope = scope
         self.kind = kind
         self.forDeletion = forDeletion
         super.init(style: .insetGrouped)
@@ -534,6 +548,15 @@ private final class ProxyConnectionPanel: UIView {
     @objc private func pingTapped() { pingAction?() }
 }
 
+private extension ProxyTraffic {
+    var tunnelCheckText: String {
+        guard let enabled = automatic else { return "Нет данных о проверке HTTPS" }
+        guard enabled else { return "Автопроверка HTTPS выключена" }
+        return VPN013TunnelCheck(checkedAt: httpsCheckedAt, responded: httpsResponded,
+                                 milliseconds: httpsMilliseconds).summary(at: Date())
+    }
+}
+
 final class ProxyListViewController: UITableViewController {
     private let kind: VPN013ConnectionKind
     private let manager = ProxyProfilesManager.shared
@@ -545,6 +568,7 @@ final class ProxyListViewController: UITableViewController {
     private var panelRequest = UUID()
     private var panelInFlight = false
     private var panelIdentity: UUID?
+    private var panelConnectedAt: Date?
     private var panelTraffic: ProxyTraffic?
     private var panelRates = VPN013TrafficSampler()
     private var panelRate: VPN013TrafficSampler.Rate?
@@ -554,9 +578,14 @@ final class ProxyListViewController: UITableViewController {
     private let checkPingButton = UIButton(type: .system)
     private let pingExplanation = proxyLabel(ProxyListViewController.pingIdleText, style: .footnote)
     private static let pingIdleText = "Пинг адресов по текущему сетевому маршруту. Без переключения VPN. Ответ не подтверждает работу VPN; сервер может блокировать пинг."
-    private var rows: [ProxyProfilesManager.Entry] { manager.entries.filter { $0.value.profile.source.tabKind == kind.tabKind } }
+    private var scope = VPN013ProfileScope.all
+    private var choices: [VPN013ProfileScope.Option] = []
+    private let filterButton = UIButton(type: .system)
+    private let checkLabel = proxyLabel("", style: .footnote)
+    private var rows: [ProxyProfilesManager.Entry] { allRows.filter { scope.includes($0.value.subscriptionID) } }
+    private var allRows: [ProxyProfilesManager.Entry] { manager.entries.filter { $0.value.profile.source.tabKind == kind.tabKind } }
     private var panelEntry: ProxyProfilesManager.Entry? {
-        if let active = rows.first(where: { $0.inOperation }) { return active }
+        if let active = allRows.first(where: { $0.inOperation }) { return active }
         let remembered = UserDefaults.standard.string(forKey: "vpn013.panel.profile." + kind.rawValue)
         return rows.first(where: { $0.value.profile.id.uuidString == remembered }) ?? rows.first
     }
@@ -588,7 +617,7 @@ final class ProxyListViewController: UITableViewController {
         #endif
         connectionPanel.powerAction = { [weak self] in guard let self = self, let entry = self.panelEntry else { return }; self.manager.toggle(entry) }
         connectionPanel.pingAction = { [weak self] in self?.checkPanelPing() }
-        observer = NotificationCenter.default.addObserver(forName: .vpn013ProxyChanged, object: nil, queue: .main) { [weak self] _ in self?.tableView.reloadData(); self?.refreshPanel(); self?.popupIfConnected() }
+        observer = NotificationCenter.default.addObserver(forName: .vpn013ProxyChanged, object: nil, queue: .main) { [weak self] _ in self?.reloadFilter(); self?.tableView.reloadData(); self?.refreshPanel(); self?.popupIfConnected() }
         refreshControl = UIRefreshControl(); refreshControl?.addTarget(self, action: #selector(refreshProfiles), for: .valueChanged)
         // Same check-all control as the AmneziaWG list, above the servers.
         var configuration = UIButton.Configuration.filled()
@@ -603,7 +632,16 @@ final class ProxyListViewController: UITableViewController {
         checkPingButton.addTarget(self, action: #selector(checkPingTapped), for: .touchUpInside)
         checkPingButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
         pingExplanation.textColor = VPN013Theme.secondaryText; pingExplanation.accessibilityIdentifier = "vpn013.proxy.ping-explanation"
-        let pingStack = UIStackView(arrangedSubviews: [checkPingButton, pingExplanation]); pingStack.axis = .vertical; pingStack.spacing = 8
+        filterButton.isHidden = true
+        filterButton.showsMenuAsPrimaryAction = true
+        filterButton.accessibilityIdentifier = "vpn013.proxy.subscription-filter"
+        filterButton.accessibilityHint = "Фильтрует список и пинг. Выбор сервера в Авто не ограничивается."
+        let filterHeight = filterButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        filterHeight.priority = .defaultHigh
+        filterHeight.isActive = true
+        checkLabel.isHidden = true
+        checkLabel.accessibilityIdentifier = "vpn013.proxy.tunnel-check"
+        let pingStack = UIStackView(arrangedSubviews: [checkLabel, filterButton, checkPingButton, pingExplanation]); pingStack.axis = .vertical; pingStack.spacing = 8
         let header = UIView(); pingStack.translatesAutoresizingMaskIntoConstraints = false; header.addSubview(pingStack)
         NSLayoutConstraint.activate([pingStack.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor), pingStack.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor), pingStack.topAnchor.constraint(equalTo: header.topAnchor, constant: 8), pingStack.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -4)])
         tableView.tableHeaderView = header
@@ -618,8 +656,39 @@ final class ProxyListViewController: UITableViewController {
     }
     deinit { if let token = observer { NotificationCenter.default.removeObserver(token) }; panelTimer?.invalidate(); panelPing.cancel() }
     override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated); tableView.reloadData()
+        super.viewWillAppear(animated); reloadFilter(); tableView.reloadData()
         startPanelUpdates()
+    }
+    private func reloadFilter(selecting requested: VPN013ProfileScope? = nil) {
+        choices = VPN013ProfileScope.options(for: allRows.map { $0.value.subscriptionID })
+        let next = (requested ?? scope).resolved(in: choices)
+        if scope != next {
+            scope = next
+            panelPingRequest = UUID()
+            panelPing.cancel()
+            pingBusy = false
+            pingValues.removeAll()
+            pingExplanation.text = Self.pingIdleText
+        }
+        filterButton.isHidden = choices.count <= 2
+        guard !filterButton.isHidden else { filterButton.menu = nil; return }
+        var config = UIButton.Configuration.tinted()
+        config.title = choices.first(where: { $0.scope == scope })?.caption
+        config.image = UIImage(systemName: "line.3.horizontal.decrease.circle")
+        config.imagePadding = 8
+        config.baseForegroundColor = VPN013Theme.accent
+        filterButton.configuration = config
+        filterButton.titleLabel?.numberOfLines = 0
+        filterButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        filterButton.menu = UIMenu(title: "Фильтр списка и пинга. Маршрут не изменится.", children: choices.map { choice in
+            UIAction(title: choice.caption, state: choice.scope == scope ? .on : .off) { [weak self] _ in
+                guard let self = self else { return }
+                self.reloadFilter(selecting: choice.scope)
+                self.tableView.reloadData()
+                self.refreshPanel()
+                self.tableView.setContentOffset(CGPoint(x: 0, y: -self.tableView.adjustedContentInset.top), animated: false)
+            }
+        })
     }
     private func startPanelUpdates() {
         panelTimer?.invalidate(); panelTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refreshPanel() }
@@ -630,13 +699,32 @@ final class ProxyListViewController: UITableViewController {
         panelRequest = UUID(); panelInFlight = false; panelTraffic = nil; panelRates.reset(); panelRate = nil
         if pingBusy { stopPing("Проверка остановлена. Полученные ответы сохранены. VPN не переключался.") }
     }
+    private func activeGroup(_ actual: ProxyTraffic?) -> String {
+        // Auto can select a profile from another subscription. Never infer the
+        // active subscription from the launching profile or the visible filter.
+        guard choices.count > 2, let data = actual else { return "" }
+        let matches = allRows.filter {
+            $0.value.profile.name == data.selectedName && $0.value.profile.endpoint == data.selectedEndpoint
+        }
+        guard matches.count == 1, let source = matches.first,
+              let group = choices.first(where: { $0.scope != .all && $0.scope.includes(source.value.subscriptionID) })
+        else { return "" }
+        return " · " + group.title
+    }
     private func renderPanel() {
         let entry = panelEntry, running = entry?.status == .connected
-        let actual = running ? panelTraffic : nil
+        let sameSession = panelIdentity == entry?.value.profile.id && panelConnectedAt == entry?.manager.connection.connectedDate
+        let actual = running && sameSession ? panelTraffic : nil
         let title = actual?.selectedName ?? (running && VPN013AutomaticMode.enabled() ? "Текущий сервер" : entry?.value.profile.name ?? "Нет конфигураций")
         let state = entry.map { $0.status == .disconnected || $0.status == .invalid ? "Не подключено" : ProxyDetailViewController.statusText($0.status) } ?? "Не подключено"
         var detail = entry == nil ? "Добавьте конфигурацию кнопкой +" : running ? actual?.selectedEndpoint ?? "Ожидаем данные текущего сервера" : "Нажмите кнопку питания, чтобы подключиться."
-        let pingHost = actual.flatMap { value in entry?.value.candidates.first(where: { $0.endpoint == value.selectedEndpoint })?.host } ?? (running ? nil : entry?.value.profile.host)
+        checkLabel.isHidden = !running
+        if running {
+            let check = actual?.tunnelCheckText ?? "Ожидаем данные туннеля"
+            checkLabel.text = "VPN запущен · " + title + activeGroup(actual) + "\n" + check
+            detail += "\n" + check
+        } else { checkLabel.text = nil }
+        let pingHost = actual.flatMap { value in entry?.value.candidates.first(where: { $0.endpoint == value.selectedEndpoint })?.diagnosticKey } ?? (running ? nil : entry?.value.profile.diagnosticKey)
         if let host = pingHost, let result = pingValues[host] { detail += "\nПинг адреса: " + result.text }
         let policy = entry?.value.routing.displayTitle ?? "Выберите конфигурацию ниже"
         let traffic = actual.map { value in "Скорость: ↓ " + VPN013TrafficDisplay.speed(panelRate?.received) + " · ↑ " + VPN013TrafficDisplay.speed(panelRate?.sent) + "\nВсего: ↓ " + VPN013TrafficDisplay.amount(value.rx >= 0 ? UInt64(value.rx) : nil) + " · ↑ " + VPN013TrafficDisplay.amount(value.tx >= 0 ? UInt64(value.tx) : nil) }
@@ -650,7 +738,9 @@ final class ProxyListViewController: UITableViewController {
     }
     private func refreshPanel() {
         let entry = panelEntry
-        if panelIdentity != entry?.value.profile.id {
+        let connectedAt = entry?.manager.connection.connectedDate
+        if panelIdentity != entry?.value.profile.id || panelConnectedAt != connectedAt {
+            panelConnectedAt = connectedAt
             panelIdentity = entry?.value.profile.id; panelRequest = UUID(); panelInFlight = false
             panelTraffic = nil; panelRates.reset(); panelRate = nil
         }
@@ -659,7 +749,8 @@ final class ProxyListViewController: UITableViewController {
         guard panelTimer != nil, viewIfLoaded?.window != nil, !panelInFlight, let current = entry, current.status == .connected else { return }
         let request = UUID(); panelRequest = request; panelInFlight = true
         manager.traffic(current) { [weak self] value in
-            guard let self = self, self.panelRequest == request, self.panelEntry?.value.profile.id == current.value.profile.id, self.panelEntry?.status == .connected else { return }
+            guard let self = self, self.panelRequest == request, self.panelEntry?.value.profile.id == current.value.profile.id, self.panelEntry?.status == .connected,
+                  current.manager.connection.connectedDate == connectedAt else { return }
             self.panelInFlight = false; self.panelTraffic = value
             self.panelRate = self.panelRates.sample(identity: current.value.profile.id.uuidString + "|" + String(current.manager.connection.connectedDate?.timeIntervalSince1970 ?? 0) + "|" + (value?.selectedEndpoint ?? ""), time: ProcessInfo.processInfo.systemUptime,
                 received: value.flatMap { $0.rx >= 0 ? UInt64($0.rx) : nil }, sent: value.flatMap { $0.tx >= 0 ? UInt64($0.tx) : nil })
@@ -677,19 +768,21 @@ final class ProxyListViewController: UITableViewController {
     }
     private func checkPanelPing() {
         if pingBusy { stopPing("Проверка остановлена. Полученные ответы сохранены. VPN не переключался."); return }
-        let hosts = rows.map { $0.value.profile.host }; guard !hosts.isEmpty else { return }
+        let targets = Dictionary(rows.map { ($0.value.profile.diagnosticKey, $0.value.profile.diagnosticTarget) },
+                                 uniquingKeysWith: { first, _ in first })
+        let hosts = Array(targets.keys); guard !hosts.isEmpty else { return }
         let uniqueCount = Set(hosts).count
         let request = UUID(); panelPingRequest = request; pingBusy = true; pingValues = [:]
         pingExplanation.text = "Проверяем пинг адресов: 0 из \(uniqueCount). Текущий VPN не переключается."
         renderPanel(); tableView.reloadData()
-        panelPing.start(hosts: hosts, update: { [weak self] host, result in
+        panelPing.start(hosts: hosts, targets: targets, update: { [weak self] host, result in
             guard let self = self, self.panelPingRequest == request else { return }; self.pingValues[host] = result
             self.pingExplanation.text = "Проверяем пинг адресов: \(self.pingValues.count) из \(uniqueCount). Текущий VPN не переключается."
             self.renderPanel(); self.tableView.reloadData()
         }, completion: { [weak self] in
             guard let self = self, self.panelPingRequest == request else { return }; self.pingBusy = false
-            let answered = self.pingValues.values.filter { if case .milliseconds = $0 { return true }; return false }.count
-            self.pingExplanation.text = "Ответили \(answered) из \(uniqueCount) адресов · \(DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)). Это пинг по текущему маршруту, не проверка VPN. «Нет ответа» может означать блокировку пинга."
+            let answered = self.pingValues.values.filter { $0.answered }.count
+            self.pingExplanation.text = "Ответили \(answered) из \(uniqueCount) адресов · \(DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)). TCP — время соединения со входом, если пинг недоступен. У нескольких стран может быть общий вход. Выход проверяйте в настройках."
             self.renderPanel(); self.tableView.reloadData()
         })
     }
@@ -715,7 +808,7 @@ final class ProxyListViewController: UITableViewController {
     @objc private func refreshProfiles() {
         manager.refreshSubscriptions(kind) { [weak self] error in
             guard let self = self else { return }; self.refreshControl?.endRefreshing()
-            if let error = error { proxyError(error, from: self) } else { self.tableView.reloadData() }
+            if let error = error { proxyError(error, from: self) } else { self.reloadFilter(); self.tableView.reloadData(); self.refreshPanel() }
         }
     }
     @objc private func importTapped() { navigationController?.pushViewController(ProxyImportViewController(kind: kind), animated: true) }
@@ -779,7 +872,7 @@ final class ProxyListViewController: UITableViewController {
         select.accessibilityIdentifier = "vpn013.profiles.select"
         select.addAction(UIAction { [weak self] _ in
             guard let self = self else { return }
-            self.navigationController?.pushViewController(ProxyRoutingProfilesViewController(kind: self.kind, forDeletion: true), animated: true)
+            self.navigationController?.pushViewController(ProxyRoutingProfilesViewController(kind: self.kind, forDeletion: true, scope: self.scope), animated: true)
         }, for: .touchUpInside)
         let row = UIStackView(arrangedSubviews: [title, latency, select])
         let accessibilitySize = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
@@ -809,8 +902,8 @@ final class ProxyListViewController: UITableViewController {
                 let busy = [NEVPNStatus.connecting, .disconnecting, .reasserting].contains(entry.status)
                 serverCell.configure(name: entry.value.profile.name, status: entry.status, on: entry.inOperation, busy: busy,
                                      enabled: entry.inOperation || !manager.working)
-                // Only a finished echo is shown; "…" marks a host still being measured.
-                let host = entry.value.profile.host
+                // A shared ingress has one measurement per protocol and port.
+                let host = entry.value.profile.diagnosticKey
                 serverCell.latency(pingValues[host]?.text ?? (pingBusy ? "…" : nil))
                 let id = entry.value.profile.id
                 serverCell.onSwitchToggled = { [weak self] isOn in
@@ -845,7 +938,7 @@ final class ProxyListViewController: UITableViewController {
         refreshPanel(); navigationController?.pushViewController(ProxyDetailViewController(id: entry.value.profile.id), animated: true)
     }
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        guard !rows.isEmpty else { return nil }; let entry = rows[indexPath.row]
+        guard rows.indices.contains(indexPath.row) else { return nil }; let entry = rows[indexPath.row]
         return UISwipeActionsConfiguration(actions: [UIContextualAction(style: .destructive, title: "Удалить") { [weak self] _, _, done in
             self?.manager.remove(entry) { error in if let error = error, let self = self { proxyError(error, from: self) }; done(error == nil) }
         }])
@@ -937,7 +1030,7 @@ final class ProxyDetailViewController: UITableViewController {
             cell.accessibilityIdentifier = "vpn013.proxy.current-endpoint"
             cell.textLabel?.text = entry.status == .connected ? (traffic?.selectedName ?? "Текущий сервер") : "Адрес профиля"
             cell.detailTextLabel?.text = entry.status == .connected ? (traffic?.selectedEndpoint ?? "VPN-расширение пока не вернуло текущий сервер") : entry.value.profile.endpoint
-        if let milliseconds = traffic?.httpsMilliseconds, entry.status == .connected { cell.detailTextLabel?.text?.append("\nHTTPS через VPN: \(Int(milliseconds)) мс") }
+            if let traffic = traffic, entry.status == .connected { cell.detailTextLabel?.text?.append("\n" + traffic.tunnelCheckText) }
         case 3:
             cell.textLabel?.text = "Трафик"
             if entry.status == .connected, let value = traffic, value.running {
@@ -971,7 +1064,8 @@ final class ProxyDetailViewController: UITableViewController {
         case 4: navigationController?.pushViewController(ProxyRoutingViewController(entry: entry), animated: true)
         case 6:
             pingText = "Проверяем…"; tableView.reloadData()
-            ping.start(hosts: [entry.value.profile.host], update: { [weak self] _, result in
+            let key = entry.value.profile.diagnosticKey
+            ping.start(hosts: [key], targets: [key: entry.value.profile.diagnosticTarget], update: { [weak self] _, result in
                 self?.pingText = "Пинг адреса: " + result.text; self?.tableView.reloadData()
             }, completion: {})
         case 7:

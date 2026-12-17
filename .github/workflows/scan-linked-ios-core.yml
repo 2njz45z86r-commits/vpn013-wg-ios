@@ -19,13 +19,15 @@ jobs:
           python3 - <<'PY'
           import hashlib,json,os,platform,tarfile,urllib.request
           from pathlib import Path
-          if os.popen('go version 2>/dev/null').read().split()[2:3] and 'go1.26.10' in os.popen('go version').read():
+          if os.popen('go version 2>/dev/null').read().split()[2:3] and 'go1.26.12' in os.popen('go version').read():
            print('Go 1.26 installed')
           else:
            data=json.load(urllib.request.urlopen('https://go.dev/dl/?mode=json&include=all',timeout=30))
-           release=next(x for x in data if x['version']=='go1.26.10')
+           release=next(x for x in data if x['version']=='go1.26.12')
            arch='arm64' if platform.machine()=='arm64' else 'amd64'
            f=next(f for f in release['files'] if f['os']=='darwin' and f['arch']==arch and f['kind']=='archive')
+           pinned={'amd64':'2fe7122cfcb50fd1e41e804402900c9ff142bd00aa9e4ffaa0de4f0340b0b5e6','arm64':'8b4ad658d0e26c675a8ea1577dd19720e0abaa71d1b74745fb780e271889674d'}
+           assert f['sha256']==pinned[arch]
            path=Path('build/go.tgz');urllib.request.urlretrieve('https://go.dev/dl/'+f['filename'],path)
            assert hashlib.sha256(path.read_bytes()).hexdigest()==f['sha256']
            with tarfile.open(path) as t:t.extractall('build/toolchain',filter='data')
@@ -39,7 +41,7 @@ jobs:
           from pathlib import Path
           source=Path('../../overlay')
           files=[p for p in source.rglob('*') if p.is_file()]
-          assert len(files)==128
+          assert len(files)==131
           for p in files:
               assert not p.is_symlink()
               target=Path(p.relative_to(source)); target.parent.mkdir(parents=True,exist_ok=True); target.write_bytes(p.read_bytes())
