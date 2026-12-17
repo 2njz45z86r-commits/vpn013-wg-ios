@@ -1292,9 +1292,9 @@ final class AutoTunnelUITests:XCTestCase {
             let option = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
             XCTAssertTrue(option.waitForExistence(timeout: 5))
             option.tap()
-            let header = app.staticTexts["vpn013.proxy.profile-count"]
-            let updated = NSPredicate(format: "label == %@", "VLESS · " + String(count))
-            expectation(for: updated, evaluatedWith: header)
+            // Check the visible filter and the same count shown by the section header.
+            let updated = NSPredicate(format: "label == %@ AND value == %@", title, "VLESS · " + String(count))
+            expectation(for: updated, evaluatedWith: filter)
             waitForExpectations(timeout: 5)
         }
         selectGroup("Добавлены вручную · 1", count: 1)

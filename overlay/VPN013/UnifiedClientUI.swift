@@ -583,6 +583,7 @@ final class ProxyListViewController: UITableViewController {
     private let filterButton = UIButton(type: .system)
     private let checkLabel = proxyLabel("", style: .footnote)
     private var rows: [ProxyProfilesManager.Entry] { allRows.filter { scope.includes($0.value.subscriptionID) } }
+    private var profileCountTitle: String { kind.tabTitle + " · \(rows.count)" }
     private var allRows: [ProxyProfilesManager.Entry] { manager.entries.filter { $0.value.profile.source.tabKind == kind.tabKind } }
     private var panelEntry: ProxyProfilesManager.Entry? {
         if let active = allRows.first(where: { $0.inOperation }) { return active }
@@ -678,6 +679,9 @@ final class ProxyListViewController: UITableViewController {
         config.imagePadding = 8
         config.baseForegroundColor = VPN013Theme.accent
         filterButton.configuration = config
+        // The section header can be offscreen while the filter is in use.
+        filterButton.accessibilityLabel = config.title
+        filterButton.accessibilityValue = profileCountTitle
         filterButton.titleLabel?.numberOfLines = 0
         filterButton.titleLabel?.adjustsFontForContentSizeCategory = true
         filterButton.menu = UIMenu(title: "Фильтр списка и пинга. Маршрут не изменится.", children: choices.map { choice in
@@ -863,7 +867,7 @@ final class ProxyListViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
         guard !rows.isEmpty else { return nil }
         let header = UITableViewHeaderFooterView(reuseIdentifier: nil)
-        let title = proxyLabel(kind.tabTitle + " · \(rows.count)", style: .subheadline)
+        let title = proxyLabel(profileCountTitle, style: .subheadline)
         title.font = UIFont(descriptor: title.font.fontDescriptor.withSymbolicTraits(.traitBold) ?? title.font.fontDescriptor, size: title.font.pointSize)
         title.accessibilityIdentifier = "vpn013.proxy.profile-count"
         let latency = proxyLabel("Задержка", style: .caption1); latency.textColor = VPN013Theme.secondaryText; latency.textAlignment = .right
